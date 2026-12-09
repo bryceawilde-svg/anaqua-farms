@@ -1839,7 +1839,7 @@ export default function App() {
   const [nonLicensed,   setNonLicensed]   = useState([]);
   const [tickets,       setTickets]       = useState([]);
   const [cropSeasons,   setCropSeasons]   = useState({});
-  const [view,          setView]          = useState("form");
+  const [view,          setView]          = useState("log"); // open on the Tickets list
   const [expandedTicket, setExpandedTicket] = useState(null);  // ticket id
   const [calcTicketId,  setCalcTicketId]  = useState(null);  // partial-load calculator
   const [editingActualTime, setEditingActualTime] = useState(null); // { ticketId, fieldIdx, key }
