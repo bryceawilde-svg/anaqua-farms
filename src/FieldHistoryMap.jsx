@@ -125,19 +125,22 @@ export default function FieldHistoryMap({ fields, tickets, theme, isMobile, onOp
       const fid = mapped.find(f => String(f.id) === id)?.id;
       layer.setStyle(fid === pickedId ? PICK_STYLE : withHistory.has(fid) ? HAS_STYLE : FIELD_STYLE);
     });
-    const layer = layersRef.current[pickedId];
-    const map = mapRef.current;
-    if (layer && map) {
-      const h = map.getSize().y;
-      try {
-        map.flyToBounds(layer.getBounds(), {
-          paddingTopLeft: [40, 80],
-          paddingBottomRight: isMobile ? [40, h * 0.62 + 20] : [460, 40],
-          duration: 0.6, maxZoom: 16,
-        });
-      } catch { /* no-op */ }
-    }
+    // Tapping a field leaves the map exactly where it is: highlight only, no zoom.
   }, [pickedId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // A field picked from search may be off screen: slide it into the open part of
+  // the map at the current zoom (never zoom in).
+  const panToField = (id) => {
+    const layer = layersRef.current[id];
+    const map = mapRef.current;
+    if (!layer || !map) return;
+    try {
+      const size = map.getSize();
+      const target = L.point(isMobile ? size.x / 2 : (size.x - 440) / 2, isMobile ? size.y * 0.38 / 2 + 30 : size.y / 2);
+      const shift = map.latLngToContainerPoint(layer.getBounds().getCenter()).subtract(target);
+      map.panBy(shift, { duration: 0.5 });
+    } catch { /* no-op */ }
+  };
 
   const matches = query.trim()
     ? fields.filter(f => f.name.toLowerCase().includes(query.trim().toLowerCase())).slice(0, 6)
@@ -292,7 +295,7 @@ export default function FieldHistoryMap({ fields, tickets, theme, isMobile, onOp
         {matches.length > 0 && (
           <div style={{ marginTop: 6, background: theme.card, borderRadius: 12, overflow: "hidden", boxShadow: "0 4px 16px rgba(0,0,0,0.25)" }}>
             {matches.map(f => (
-              <div key={f.id} onClick={() => { pick(f.id); setQuery(""); }}
+              <div key={f.id} onClick={() => { pick(f.id); setQuery(""); panToField(f.id); }}
                 style={{ padding: "11px 14px", borderBottom: `1px solid ${theme.divider}`, cursor: "pointer", fontSize: 15, color: theme.ink, display: "flex", justifyContent: "space-between" }}>
                 <span style={{ fontWeight: 600 }}>{f.name}</span>
                 <span style={{ color: theme.mut, fontSize: 13 }}>{(parseFloat(f.acres) || 0).toFixed(1)} ac</span>
