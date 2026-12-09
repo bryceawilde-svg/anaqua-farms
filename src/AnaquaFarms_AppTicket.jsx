@@ -5,6 +5,7 @@ import { parseCSV, csvCell } from "./utils/csv";
 import FieldMapPicker from "./FieldMapPicker";
 import BoundaryAssignMap from "./BoundaryAssignMap";
 import ApplicatorView from "./ApplicatorView";
+import FieldHistoryMap from "./FieldHistoryMap";
 import TargetZoneBadge, { isTargetZone } from "./TargetZoneBadge";
 import { SetupWizard, GetStartedCard, EmptyLibrary } from "./Onboarding";
 import { buildSetupSteps } from "./utils/setupSteps";
@@ -3700,6 +3701,8 @@ export default function App() {
       icon: navIcon(<><path d="M3 16V6h11v10M14 9h4l3 3v4h-7"/><circle cx="7" cy="18" r="2"/><circle cx="17.5" cy="18" r="2"/></>) },
     { key:"fieldMgr", label:"Fields", go:() => setView("fieldMgr"), active: view === "fieldMgr",
       icon: navIcon(<><path d="M3 20h18M5 20V9l7-5 7 5v11"/><path d="M9 20v-5h6v5"/></>) },
+    { key:"fieldMap", label:"Map", go:() => setView("fieldMap"), active: view === "fieldMap",
+      icon: navIcon(<><path d="M9 4L3 6.5v13.5l6-2.5 6 2.5 6-2.5V4l-6 2.5L9 4z"/><path d="M9 4v13.5M15 6.5V20"/></>) },
     { key:"chemMgr", label:"Chemicals", go:() => setView("chemMgr"), active: view === "chemMgr",
       icon: navIcon(<><path d="M9 3h6M10 3v6l-5 9a2 2 0 002 3h10a2 2 0 002-3l-5-9V3"/><path d="M7 14h10"/></>) },
     { key:"equip", label:"Equipment", go:() => { setView("equipMgr"); setLibTab("equip"); }, active: view === "equipMgr" && libTab !== "people",
@@ -3712,6 +3715,11 @@ export default function App() {
   const userInitials = userName.slice(0, 2).toUpperCase();
   const roleLabel = userRole === "owner" ? "Owner" : userRole === "member" ? "Member" : userRole === "applicator" ? "Applicator" : "Viewer";
   const nextTicketNo = String(Math.max(0, ...tickets.map(t => t.ticketNumber || 0)) + 1).padStart(3, "0");
+  const openTicketFromMap = (t) => {
+    setExpandedTicket(t.id);
+    setView("log");
+    setTimeout(() => document.getElementById(`ticket-${t.id}`)?.scrollIntoView({ block:"start", behavior:"smooth" }), 80);
+  };
   const newTicket = () => { setForm(blank()); setEditingId(null); setView("form"); };
   const deleteEditingTicket = async () => {
     if (!window.confirm("Delete this ticket? This cannot be undone.")) return;
@@ -3727,6 +3735,7 @@ export default function App() {
     : view === "log" ? ["Tickets", `${currentOrg?.name || "Your farm"} · ${tickets.length} record${tickets.length !== 1 ? "s" : ""}`]
     : view === "applicator" ? [isViewer ? "Applications" : "Cab", `${queuedCount} queued · live application queue`]
     : view === "fieldMgr" ? ["Fields", "Field library, boundaries & imports"]
+    : view === "fieldMap" ? ["Map", "Tap a field to see every ticket that included it"]
     : view === "chemMgr" ? ["Chemicals", "Chemical library & target pests"]
     : view === "equipMgr" ? (libTab === "people" ? ["People", "Licensed applicators & operators"] : ["Equipment", "Sprayers & application rates"])
     : view === "team" ? ["Account", "Profile, members & organization"]
@@ -3762,6 +3771,7 @@ export default function App() {
               {view === "form" ? (editingId ? "Edit Ticket" : "New Ticket")
                 : view === "log" ? "Tickets"
                 : view === "applicator" ? "Cab"
+                : view === "fieldMap" ? "Field Map"
                 : ["fieldMgr","equipMgr","chemMgr"].includes(view) ? "Library"
                 : view === "team" ? "Account"
                 : "BoomLog"}
@@ -3773,6 +3783,7 @@ export default function App() {
                     : `Draft · No. ${String((Math.max(0, ...tickets.map(t=>t.ticketNumber||0)) + 1)).padStart(3,"0")}`)
                 : view === "log" ? `${currentOrg?.name || "Your farm"} · ${tickets.length} record${tickets.length!==1?"s":""}`
                 : view === "applicator" ? `${tickets.filter(t=>t.team_view && t.queue_status !== "completed").length} queued · tap a ticket to spray`
+                : view === "fieldMap" ? "Tap a field to see its spray history"
                 : null}
             </div>
           </div>
@@ -3793,6 +3804,16 @@ export default function App() {
                   <circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.6 2.6 0 1 1 3.4 2.5c-.6.2-.9.7-.9 1.3v.4"/><path d="M12 17h.01" strokeWidth="2.6"/>
                 </svg>
               </button>
+              {!isViewer && (
+                <button onClick={() => setView("team")} aria-label="Account" title="Account"
+                  style={{ background: view === "team" ? "rgba(255,255,255,0.95)" : "rgba(255,255,255,0.14)", border:"none",
+                    color: view === "team" ? theme.header : "#fff", width:40, height:40, borderRadius:12,
+                    cursor:"pointer", display:"flex", alignItems:"center", justifyContent:"center", flexShrink:0 }}>
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/>
+                  </svg>
+                </button>
+              )}
               {isPro && !isViewer && (
                 <button onClick={() => setChatOpen(true)} aria-label="Open advisor chat" title="Application Sector Advisor"
                   style={{ background:"rgba(255,255,255,0.14)", border:"none", color:"#fff", width:40, height:40, borderRadius:12,
@@ -3920,6 +3941,15 @@ export default function App() {
       )}
 
       <div style={{ maxWidth: isMobile ? 880 : 1180, margin:"0 auto", paddingTop: isMobile ? headerH + 12 : 24, paddingLeft: isMobile ? 10 : 28, paddingRight: isMobile ? 10 : 28, paddingBottom: isMobile ? 80 : 48 }}>
+
+        {/* ══ FIELD MAP ══════════════════════════════════════════════════════════ */}
+        {view === "fieldMap" && !isViewer && (
+          <div style={{ position:"fixed", zIndex:50, left: isMobile ? 0 : sideW, right:0,
+            top: isMobile ? headerH : 68,
+            bottom: isMobile ? "calc(58px + max(22px, env(safe-area-inset-bottom)))" : 0 }}>
+            <FieldHistoryMap fields={fieldLibrary} tickets={tickets} theme={theme} isMobile={isMobile} onOpenTicket={openTicketFromMap} />
+          </div>
+        )}
 
         {/* ══ APPLICATOR VIEW ══════════════════════════════════════════════════════ */}
         {view === "applicator" && (
@@ -5088,8 +5118,8 @@ export default function App() {
                 ? { label:"In progress", bg: theme.tintAmber, color: theme.amber }
                 : null;
               return (
-                <div key={t.id} style={isMobile ? {
-                  background: theme.card,
+                <div key={t.id} id={`ticket-${t.id}`} style={isMobile ? {
+                  background: theme.card, scrollMarginTop: headerH + 12,
                   border: `1px solid ${isOpen ? theme.green : theme.line}`,
                   outline: t.team_view ? `2px solid ${theme.blue}` : "none",
                   borderRadius:14, marginBottom:8,
@@ -8439,7 +8469,7 @@ export default function App() {
           </div>
           {[
             ["fieldMgr", "Library", "fieldMgr"],
-            ["team", "Account", "team"],
+            ["fieldMap", "Map", "fieldMap"],
           ].map(([v,label,activeKey]) => {
             const active = activeKey === "fieldMgr"
               ? ["fieldMgr","equipMgr","chemMgr"].includes(view)
@@ -8456,7 +8486,7 @@ export default function App() {
                   </svg>
                 ) : (
                   <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/>
+                    <path d="M9 4L3 6.5v13.5l6-2.5 6 2.5 6-2.5V4l-6 2.5L9 4z"/><path d="M9 4v13.5M15 6.5V20"/>
                   </svg>
                 )}
                 <span>{label}</span>
