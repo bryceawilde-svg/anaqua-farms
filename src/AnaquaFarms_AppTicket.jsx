@@ -2506,7 +2506,8 @@ export default function App() {
   };
 
   const addChemRow    = (chemId) => {
-    setForm(f => ({ ...f, chemRows: [...f.chemRows, { id: crypto.randomUUID(), chemId: chemId||'', ratePerAcre: "", inputMode:"rate", galPerTank:"" }] }));
+    // Newest on top, so the row just added sits right under the picker.
+    setForm(f => ({ ...f, chemRows: [{ id: crypto.randomUUID(), chemId: chemId||'', ratePerAcre: "", inputMode:"rate", galPerTank:"" }, ...f.chemRows] }));
   };
   const removeChemRow = (id)       => setForm(f => ({ ...f, chemRows: f.chemRows.filter(r => r.id !== id) }));
   const updateChemRow = (id, k, v) => setForm(f => ({ ...f, chemRows: f.chemRows.map(r => r.id===id ? {...r,[k]:v} : r) }));
@@ -4749,7 +4750,7 @@ export default function App() {
                     <span style={{ ...labelT, marginBottom:0, alignSelf:"center", whiteSpace:"nowrap" }}>Recent:</span>
                     {available.map(c => (
                       <button key={c.id} type="button"
-                        onClick={() => { addChemRow(c.id); setTimeout(() => window.scrollTo({ top: document.body.scrollHeight, behavior: "smooth" }), 50); }}
+                        onClick={() => addChemRow(c.id)}
                         style={{
                           padding:"7px 11px", border:"none", borderRadius:9, cursor:"pointer", fontSize:12.5, fontWeight:700,
                           fontFamily:"inherit", background: theme.tintBlue, color: theme.blue, whiteSpace:"nowrap",
@@ -4795,11 +4796,12 @@ export default function App() {
                         </div>
                       ) : filtered.map(c => (
                         <div key={c.id}
+                          // Keep focus in the search box so the next product can be typed straight away.
+                          onMouseDown={e => e.preventDefault()}
                           onClick={() => {
                             addChemRow(c.id);
                             setChemSearch(s => ({...s, __main__: ""}));
-                            setShowChemDrop(s => ({...s, __main__: false}));
-                            setTimeout(() => window.scrollTo({ top: document.body.scrollHeight, behavior: "smooth" }), 50);
+                            document.getElementById("chemSearchInput")?.focus({ preventScroll: true });
                           }}
                           style={{
                             padding: isMobile ? "12px 13px" : "10px 12px", cursor:"pointer", fontSize: isMobile ? 14 : 13,
@@ -4889,14 +4891,13 @@ export default function App() {
 
                       const handleAdd = () => {
                         if (!canAdd) return;
-                        setForm(f => ({ ...f, chemRows: [...f.chemRows, {
+                        setForm(f => ({ ...f, chemRows: [{
                           id: crypto.randomUUID(),
                           chemId: libChem.id,
                           ratePerAcre: lastUsedRate,
                           inputMode: "rate",
                           galPerTank: "",
-                        }]}));
-                        setTimeout(() => window.scrollTo({ top: document.body.scrollHeight, behavior:"smooth" }), 50);
+                        }, ...f.chemRows]}));
                       };
 
                       return (
