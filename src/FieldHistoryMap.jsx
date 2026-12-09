@@ -106,7 +106,9 @@ export default function FieldHistoryMap({ fields, tickets, theme, isMobile, onOp
     for (const field of mapped) {
       let gj; try { gj = JSON.parse(field.boundary_geojson); } catch { continue; }
       const layer = L.geoJSON(gj, { style: withHistory.has(field.id) ? HAS_STYLE : FIELD_STYLE });
-      layer.bindTooltip(field.name, { permanent: true, direction: "center", className: "bl-field-label", opacity: 1 });
+      // No standing labels: with a whole farm on screen they pile into an unreadable mat.
+      // Desktop gets the name on hover; on a phone the sheet names the field you tap.
+      if (!isMobile) layer.bindTooltip(field.name, { sticky: true, className: "bl-field-label", opacity: 1 });
       layer.on("click", () => pick(field.id));
       layer.addTo(map);
       layersRef.current[field.id] = layer;
