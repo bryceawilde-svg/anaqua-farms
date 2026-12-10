@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect } from "react";
 import { supabase, SUPABASE_URL } from "./supabaseClient";
-import { fmtAcres, fmtAcresShort, fmtTankVol, fmtGpa, fmtTemp, fmtWindSpeed, areaLabel, tankLabel, sprayRateLabel, windSpeedLabel, tempLabel, AC_TO_HA, GAL_TO_L } from "./utils/units";
+import { fmtAcres, fmtAcresShort, fmtTankVol, fmtGpa, fmtTemp, fmtWindSpeed, areaLabel, tankLabel, sprayRateLabel, windSpeedLabel, tempLabel, AC_TO_HA, GAL_TO_L, LB_TO_KG } from "./utils/units";
 import { parseCSV, csvCell } from "./utils/csv";
 import FieldMapPicker from "./FieldMapPicker";
 import BoundaryAssignMap from "./BoundaryAssignMap";
@@ -11,6 +11,7 @@ import { SetupWizard, GetStartedCard, EmptyLibrary } from "./Onboarding";
 import { buildSetupSteps } from "./utils/setupSteps";
 import { authRedirectTo } from "./utils/site";
 import HelpDrawer from "./HelpDrawer";
+import CostButton from "./CostEstimate";
 import JSZip from "jszip";
 import * as shapefile from "shapefile";
 import { QRCodeSVG } from "qrcode.react";
@@ -243,6 +244,55 @@ function fmtContainerCount(totalRaw, chem) {
     count = totalRaw / (cs * OZ_PER_GAL); // fl oz ÷ (gal * 128 fl oz/gal)
   }
   return `${parseFloat(count.toFixed(2))} containers`;
+}
+
+// ── Cost estimate ─────────────────────────────────────────────────────────────
+// Library price is $/gal for liquids and $/lb for dry, the same basis as
+// containerSize. It is a planning number only and never goes onto a record.
+function parsePrice(v) {
+  const n = parseFloat(v);
+  return isFinite(n) && n >= 0 ? n : null;
+}
+
+// Unit spellings seen in libraries and tickets: "dry oz", "oz (dry)", "fl oz"…
+function costUnitKey(unit) {
+  const u = (unit || "oz").toLowerCase().replace(/[\s()._-]+/g, "");
+  if (u === "dryoz" || u === "ozdry") return "dryoz";
+  if (u === "floz" || u === "ozfl" || u === "ozliquid" || u === "liquidoz") return "oz";
+  if (u === "lbs") return "lb";
+  return u;
+}
+
+function priceIsPerLb(chem) {
+  const u = costUnitKey(chem?.unit);
+  if (["lb", "lbs", "dryoz", "g", "kg"].includes(u)) return true;
+  if (["gal", "pt", "qt", "l", "ml"].includes(u)) return false;
+  return chemContainerIsLb(chem); // bare "oz" means weight oz on a dry formulation
+}
+
+// Rate units → gal (liquid basis) or lb (dry basis).
+const TO_GAL = { oz: 1 / OZ_PER_GAL, gal: 1, pt: 1 / 8, qt: 1 / 4, l: 1 / GAL_TO_L, ml: 1 / (GAL_TO_L * 1000) };
+const TO_LB  = { oz: 1 / 16, dryoz: 1 / 16, lb: 1, g: 1 / (LB_TO_KG * 1000), kg: 1 / LB_TO_KG };
+
+// $/ac for one product at a rate in `unit`, or null when it can't be priced.
+function chemCostPerAcre(ratePerAcre, unit, libChem) {
+  const price = parsePrice(libChem?.price);
+  const rate  = parseFloat(ratePerAcre);
+  if (price == null || !(rate > 0)) return null;
+  const chem = { ...libChem, unit: unit || libChem.unit };
+  const u = costUnitKey(chem.unit);
+  const factor = (priceIsPerLb(chem) ? TO_LB : TO_GAL)[u];
+  return factor ? rate * factor * price : null;
+}
+
+// Lines for the $ pop-over. `items` are { name, ratePerAcre, unit }; the library
+// is matched by product name, the way history and the WPS posting resolve it.
+function costLines(items, library) {
+  const byName = new Map((library || []).map(c => [c.name?.trim().toLowerCase(), c]));
+  return items.map(it => {
+    const lib = byName.get(it.name?.trim().toLowerCase());
+    return { name: it.name, costPerAcre: lib ? chemCostPerAcre(it.ratePerAcre, it.unit, lib) : null };
+  });
 }
 
 // Unified formatter: handles oz (→ gal+oz), dry oz (→ lb+oz), and other units
@@ -3356,7 +3406,7 @@ export default function App() {
   const chemFileRef     = useRef();
   const scanLabelRef    = useRef();
   const [chemUpMsg,       setChemUpMsg]       = useState("");
-  const [newChem,         setNewChem]         = useState({ name:"", epa:"", rei:"", unit:"oz", formType:"L", containerSize:"", activeIngredient:"", sdsUrl:"" });
+  const [newChem,         setNewChem]         = useState({ name:"", epa:"", rei:"", unit:"oz", formType:"L", containerSize:"", activeIngredient:"", sdsUrl:"", price:"" });
   const [scanLabelLoading, setScanLabelLoading] = useState(false);
   const [chemDupWarning,  setChemDupWarning]  = useState("");
   const [editingChemId,   setEditingChemId]   = useState(null);
@@ -3444,6 +3494,9 @@ export default function App() {
           containerSize: containerSize ? parseFloat(containerSize) : (match?.containerSize ?? null),
           // A blank cell never wipes an existing value — this list gets filled in over several passes.
           activeIngredient: activeIngredient || match?.activeIngredient || "",
+          // Not CSV columns: keep what the library already has, or the upsert blanks them.
+          sdsUrl: match?.sdsUrl || "",
+          price:  match?.price ?? null,
         });
         match ? updatedCount++ : addedCount++;
       });
@@ -3472,13 +3525,13 @@ export default function App() {
     const dup = findChemDup(newChem.name, newChem.epa);
     if (dup) { setChemDupWarning(`Already in library: "${dup.name}" (EPA ${dup.epa})`); return; }
     setChemDupWarning("");
-    const newChemRec = { ...newChem, id: Date.now(), containerSize: newChem.containerSize ? parseFloat(newChem.containerSize) : null };
+    const newChemRec = { ...newChem, id: Date.now(), containerSize: newChem.containerSize ? parseFloat(newChem.containerSize) : null, price: parsePrice(newChem.price) };
     setChemicals(c => [...c, newChemRec]);
     const { formType: ft, containerSize: cs, activeIngredient: ai, sdsUrl: sds, ...chemRest } = newChemRec;
     supabase.from("chemicals").upsert({ ...chemRest, form_type: ft, container_size: cs ?? null, active_ingredient: ai?.trim() || null, sds_url: sds?.trim() || null, user_id: session.user.id, org_id: currentOrg?.id }).then(({ error }) => {
       if (error) showToast("Failed to save chemical: " + error.message);
     });
-    setNewChem({ name:"", epa:"", rei:"", unit:"oz", formType:"L", containerSize:"", activeIngredient:"", sdsUrl:"" });
+    setNewChem({ name:"", epa:"", rei:"", unit:"oz", formType:"L", containerSize:"", activeIngredient:"", sdsUrl:"", price:"" });
   };
   const deleteChem = (id) => {
     if (!confirmDelete(chemicals.find(x => x.id === id)?.name, "chemical")) return;
@@ -3511,6 +3564,7 @@ export default function App() {
     const updated = {
       ...editChemDraft,
       containerSize: editChemDraft.containerSize ? parseFloat(editChemDraft.containerSize) : null,
+      price: parsePrice(editChemDraft.price),
     };
     setChemicals(c => c.map(x => x.id === updated.id ? updated : x));
     const { formType, containerSize, activeIngredient, sdsUrl, ...rest } = updated;
@@ -4772,7 +4826,18 @@ export default function App() {
 
             {/* Chemical Mix */}
             <div style={{...cardT, padding: isMobile ? "10px 10px" : "18px 20px"}}>
-              <div style={sectionTitleT}>Chemical Mix</div>
+              <div style={{ ...sectionTitleT, display:"flex", alignItems:"center", gap:8 }}>
+                Chemical Mix
+                {!isViewer && (() => {
+                  const { acreLoadsRaw } = calcTotals({ ...form, totalAcres });
+                  const items = form.chemRows.map(r => {
+                    const chem = chemicals.find(c => c.id === r.chemId);
+                    return chem && { name: chem.name, unit: chem.unit, ratePerAcre: resolveChemRow(r, chem, acreLoadsRaw, form, totalAcres).effRate };
+                  }).filter(Boolean);
+                  return <CostButton theme={theme} lines={costLines(items, chemicals)} acresPerLoad={acreLoadsRaw} totalAcres={totalAcres} isMetric={isMetric}
+                    spotLessPct={isTargetZone(form) ? parseFloat(form.targetZonePct) : 0} />;
+                })()}
+              </div>
 
               {/* ── Recently used chemicals — quick-pick chips ── */}
               {(() => {
@@ -5418,7 +5483,14 @@ export default function App() {
                       {/* Chemicals */}
                       {t.chemicals.length > 0 && (
                         <>
-                          <div style={{ fontSize:10, fontWeight:700, letterSpacing:"0.08em", color: theme.mut, marginBottom:3 }}>TANK MIX</div>
+                          <div style={{ fontSize:10, fontWeight:700, letterSpacing:"0.08em", color: theme.mut, marginBottom:3, display:"flex", alignItems:"center", gap:7 }}>
+                            TANK MIX
+                            {!isViewer && (
+                              <CostButton theme={theme} lines={costLines(t.chemicals, chemicals)} isMetric={isMetric}
+                                acresPerLoad={calcTotals({ ...t, ratePerAcre: 0 }).acreLoadsRaw} totalAcres={parseFloat(t.totalAcres) || 0}
+                                spotLessPct={isTargetZone(t) ? parseFloat(t.targetZonePct) : 0} />
+                            )}
+                          </div>
                             <div style={{ marginBottom:14 }}>
                               {t.chemicals.map((c,i) => (
                                 <div key={i} style={{ display:"flex", alignItems:"baseline", justifyContent:"space-between", gap:10, padding:"6px 0", borderBottom:`1px solid ${theme.divider}` }}>
@@ -7281,6 +7353,17 @@ export default function App() {
                     style={inp} placeholder="blank = tote/bulk"
                   />
                 </div>
+                <div>
+                  <label style={labelT}>
+                    Price
+                    <span style={{ fontWeight:600, color: theme.mut, marginLeft:4, textTransform:"none" }}>
+                      {priceIsPerLb(newChem) ? "($/lb)" : "($/gal)"}
+                    </span>
+                  </label>
+                  <input type="number" min="0" step="0.01" value={newChem.price ?? ""}
+                    onChange={e => setNewChem(c=>({...c,price:e.target.value}))}
+                    style={inp} placeholder="optional" />
+                </div>
               </div>
               {chemDupWarning && (
                 <div style={{ marginTop:12, padding:"9px 12px", background: theme.tintAmber, border:`1px solid ${theme.amber}`,
@@ -7349,6 +7432,11 @@ export default function App() {
                         <label style={{ ...labelT, marginBottom:5 }}>REI</label>
                         <input value={newChem.rei} onChange={e => setNewChem(c=>({...c,rei:e.target.value}))} placeholder="e.g. 12 hr" style={inp} />
                       </div>
+                    </div>
+                    <div>
+                      <label style={{ ...labelT, marginBottom:5 }}>Price ({priceIsPerLb(newChem) ? "$/lb" : "$/gal"})</label>
+                      <input type="number" min="0" step="0.01" inputMode="decimal" value={newChem.price ?? ""}
+                        onChange={e => setNewChem(c=>({...c,price:e.target.value}))} placeholder="Optional, for cost estimates" style={inp} />
                     </div>
                     <div style={{ marginTop:12 }}>
                       <label style={{ ...labelT, marginBottom:5 }}>Safety data sheet (link)</label>
@@ -7448,6 +7536,10 @@ export default function App() {
                               <input type="number" min="0" step="0.01" value={editChemDraft.containerSize||""} onChange={e=>setEditChemDraft(d=>({...d,containerSize:e.target.value}))} style={inp} placeholder="blank=tote" />
                             </div>
                             <div>
+                              <label style={{ ...labelT, fontSize:10 }}>Price ({priceIsPerLb(editChemDraft) ? "$/lb" : "$/gal"})</label>
+                              <input type="number" min="0" step="0.01" inputMode="decimal" value={editChemDraft.price ?? ""} onChange={e=>setEditChemDraft(d=>({...d,price:e.target.value}))} style={inp} placeholder="optional" />
+                            </div>
+                            <div>
                               <label style={{ ...labelT, fontSize:10 }}>Safety data sheet (link)</label>
                               <input value={editChemDraft.sdsUrl||""} onChange={e=>setEditChemDraft(d=>({...d,sdsUrl:e.target.value}))} style={inp} placeholder="https://…" />
                             </div>
@@ -7470,7 +7562,9 @@ export default function App() {
                             title={c.activeIngredient ? undefined : "Required on TDA records"}>
                             {c.activeIngredient || "Active ingredient missing"}
                           </div>
-                          <div style={{ fontSize:11.5, color: theme.mut, fontFamily:"'Space Grotesk',monospace" }}>EPA {c.epa || "—"}</div>
+                          <div style={{ fontSize:11.5, color: theme.mut, fontFamily:"'Space Grotesk',monospace" }}>
+                            EPA {c.epa || "—"}{parsePrice(c.price) != null && ` · $${parsePrice(c.price).toFixed(2)}/${priceIsPerLb(c) ? "lb" : "gal"}`}
+                          </div>
                         </div>
                         <div style={{ textAlign:"right", flexShrink:0 }}>
                           <div style={{ fontSize:11, color: theme.mut }}>REI</div>
@@ -7506,7 +7600,7 @@ export default function App() {
               <div style={{ overflowX:"auto" }}>
                 <table style={{ width:"100%", borderCollapse:"collapse", fontSize:13 }}>
                   <thead>
-                    <tr>{["Chemical Name","Active Ingredient","Form.","EPA #","REI","Unit","Container",""].map(h=>(
+                    <tr>{["Chemical Name","Active Ingredient","Form.","EPA #","REI","Unit","Container","Price",""].map(h=>(
                       <th key={h} style={th}>{h}</th>
                     ))}</tr>
                   </thead>
@@ -7517,7 +7611,7 @@ export default function App() {
                         const draftIsDryOrLb = chemContainerIsLb(editChemDraft);
                         return (
                           <tr key={c.id} style={{ background: theme.fieldTint }}>
-                            <td style={{ ...td, boxShadow:`inset 3px 0 0 ${theme.green}` }} colSpan={8}>
+                            <td style={{ ...td, boxShadow:`inset 3px 0 0 ${theme.green}` }} colSpan={9}>
                               <div style={{ display:"grid", gridTemplateColumns:"2fr 2fr 1fr 1fr", gap:8, alignItems:"end", padding:"6px 0" }}>
                                 <div>
                                   <label style={{ ...labelT, fontSize:10 }}>Chemical Name</label>
@@ -7573,6 +7667,10 @@ export default function App() {
                                   <label style={{ ...labelT, fontSize:10 }}>Container ({draftIsDryOrLb ? "lb" : "gal"})</label>
                                   <input type="number" min="0" step="0.01" value={editChemDraft.containerSize||""} onChange={e=>setEditChemDraft(d=>({...d,containerSize:e.target.value}))} style={{ ...inp, fontSize:13, padding:"6px 8px" }} placeholder="blank=tote" />
                                 </div>
+                                <div>
+                                  <label style={{ ...labelT, fontSize:10 }}>Price ({priceIsPerLb(editChemDraft) ? "$/lb" : "$/gal"})</label>
+                                  <input type="number" min="0" step="0.01" value={editChemDraft.price ?? ""} onChange={e=>setEditChemDraft(d=>({...d,price:e.target.value}))} style={{ ...inp, fontSize:13, padding:"6px 8px" }} placeholder="optional" />
+                                </div>
                                 <div style={{ display:"flex", gap:4, alignItems:"flex-end", paddingBottom:1 }}>
                                   <button onClick={saveChemEdit} style={{ ...addBtnT(), minHeight:34, padding:"0 12px", fontSize:12.5 }}>Save</button>
                                   <button onClick={() => setEditingChemId(null)} style={{ ...softBtnT, minHeight:34, padding:"0 10px", fontSize:12.5 }}>Cancel</button>
@@ -7605,6 +7703,9 @@ export default function App() {
                           <td style={{ ...td, color: theme.ink2, whiteSpace:"nowrap" }}>{c.rei}</td>
                           <td style={{ ...td, color: theme.ink2, whiteSpace:"nowrap" }}>{c.unit}{unitBadge}</td>
                           <td style={td}>{containerCell}</td>
+                          <td style={{ ...td, fontFamily:"'Space Grotesk',monospace", fontSize:12.5, color: theme.ink2, whiteSpace:"nowrap" }}>
+                            {parsePrice(c.price) != null ? `$${parsePrice(c.price).toFixed(2)}/${priceIsPerLb(c) ? "lb" : "gal"}` : <span style={{ color: theme.mut }}>—</span>}
+                          </td>
                           <td style={{ ...td, whiteSpace:"nowrap", textAlign:"right" }}>
                             {isOwner && <div style={{ display:"inline-flex", gap:6 }}>
                               <button onClick={() => { setEditingChemId(c.id); setEditChemDraft({...c, containerSize: c.containerSize ?? ""}); }} aria-label={`Edit ${c.name}`} title="Edit"
