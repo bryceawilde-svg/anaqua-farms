@@ -285,6 +285,17 @@ function chemCostPerAcre(ratePerAcre, unit, libChem) {
   return factor ? rate * factor * price : null;
 }
 
+// A price as it appears on an invoice ($ per `priceUnit`) → the library's basis
+// ($/gal or $/lb for this chem). Blank unit means it's already on that basis.
+// Returns undefined when the unit can't be converted (e.g. $/lb on a liquid).
+function priceToBasis(rawPrice, priceUnit, chem) {
+  const price = parsePrice(rawPrice);
+  if (price == null) return null;
+  if (!priceUnit) return price;
+  const factor = (priceIsPerLb(chem) ? TO_LB : TO_GAL)[costUnitKey(priceUnit)];
+  return factor ? +(price / factor).toFixed(4) : undefined;
+}
+
 // Lines for the $ pop-over. `items` are { name, ratePerAcre, unit }; the library
 // is matched by product name, the way history and the WPS posting resolve it.
 function costLines(items, library) {
@@ -927,11 +938,15 @@ function escHtml(v) {
 // Round-trip export of the chemical library: edit in Excel, re-import to update in place.
 function downloadChemLibraryCSV(chemicals, orgName) {
   if (!chemicals.length) return;
-  const header = ["ID","Chemical Name","EPA #","REI","Unit","Formulation Type","Container Size","Active Ingredient"];
-  const rows = chemicals.map(c => [
-    c.id, c.name || "", c.epa || "NA", c.rei || "", c.unit || "oz",
-    c.formType || "L", c.containerSize ?? "", c.activeIngredient || "",
-  ].map(csvCell).join(","));
+  const header = ["ID","Chemical Name","EPA #","REI","Unit","Formulation Type","Container Size","Active Ingredient","Price","Price Unit"];
+  const rows = chemicals.map(c => {
+    const price = parsePrice(c.price);
+    return [
+      c.id, c.name || "", c.epa || "NA", c.rei || "", c.unit || "oz",
+      c.formType || "L", c.containerSize ?? "", c.activeIngredient || "",
+      price ?? "", price == null ? "" : (priceIsPerLb(c) ? "lb" : "gal"),
+    ].map(csvCell).join(",");
+  });
   const blob = new Blob([[header.map(csvCell).join(","), ...rows].join("\n")], { type: "text/csv" });
   const url  = URL.createObjectURL(blob);
   const a    = document.createElement("a");
@@ -945,7 +960,7 @@ function downloadChemLibraryCSV(chemicals, orgName) {
 // off the labels imports with no column mapping. Header only, on purpose: an
 // example row would import as a real chemical, and this library feeds filed records.
 function downloadChemTemplateCSV() {
-  const header = ["Chemical Name","EPA #","REI","Unit","Formulation Type","Container Size","Active Ingredient"];
+  const header = ["Chemical Name","EPA #","REI","Unit","Formulation Type","Container Size","Active Ingredient","Price","Price Unit"];
   const blob = new Blob([header.map(csvCell).join(",") + "\n"], { type: "text/csv" });
   const url  = URL.createObjectURL(blob);
   const a    = document.createElement("a");
@@ -3468,13 +3483,15 @@ export default function App() {
     const reader = new FileReader();
     reader.onload = (ev) => {
       const rows = parseCSV(ev.target.result);
-      // Columns: ID, Chemical Name, EPA #, REI, Unit, Formulation Type, Container Size, Active Ingredient
-      // The leading ID column is optional — a list without it still imports.
+      // Columns: ID, Chemical Name, EPA #, REI, Unit, Formulation Type, Container Size,
+      // Active Ingredient, Price, Price Unit. The leading ID column is optional — a list
+      // without it still imports. Columns after Price Unit (supplier, invoice…) are ignored.
       const hasId = (rows[0]?.[0] || "").trim().toLowerCase() === "id";
-      let addedCount = 0, updatedCount = 0, skipped = 0, epaChanged = 0;
+      let addedCount = 0, updatedCount = 0, skipped = 0, epaChanged = 0, priced = 0;
+      const badPrices = [];
       const recs = [];
       rows.slice(1).forEach(cols => {
-        const [name, epa, rei, unit, formType, containerSize, activeIngredient] =
+        const [name, epa, rei, unit, formType, containerSize, activeIngredient, price, priceUnit] =
           (hasId ? cols.slice(1) : cols).map(v => (v ?? "").trim());
         // Only the name is required: adjuvants legitimately have no EPA # or REI.
         if (!name) { skipped++; return; }
@@ -3484,19 +3501,25 @@ export default function App() {
           || chemicals.find(c => c.name?.trim().toLowerCase() === name.toLowerCase())
           || null;
         if (match?.epa && epa && match.epa.trim().toLowerCase() !== epa.toLowerCase()) epaChanged++;
+        const recUnit = unit || match?.unit || "oz";
+        const recForm = formType || match?.formType || "L";
+        let newPrice = priceToBasis(price, priceUnit, { unit: recUnit, formType: recForm });
+        if (newPrice === undefined) { badPrices.push(name); newPrice = null; }
+        if (newPrice != null) priced++;
         recs.push({
           id: match ? match.id : Date.now() + addedCount,
           name,
           epa:  epa  || match?.epa || "NA",
           rei:  rei  || match?.rei || "",
-          unit: unit || match?.unit || "oz",
-          formType: formType || match?.formType || "L",
+          unit: recUnit,
+          formType: recForm,
           containerSize: containerSize ? parseFloat(containerSize) : (match?.containerSize ?? null),
           // A blank cell never wipes an existing value — this list gets filled in over several passes.
           activeIngredient: activeIngredient || match?.activeIngredient || "",
-          // Not CSV columns: keep what the library already has, or the upsert blanks them.
+          // Price follows the same rule; a $/oz invoice price is converted to $/gal.
+          price:  newPrice ?? match?.price ?? null,
+          // Not a CSV column: keep what the library already has, or the upsert blanks it.
           sdsUrl: match?.sdsUrl || "",
-          price:  match?.price ?? null,
         });
         match ? updatedCount++ : addedCount++;
       });
@@ -3511,8 +3534,9 @@ export default function App() {
       })).then(({ error }) => {
         if (error) showToast("Failed to import chemicals: " + error.message);
       });
-      setChemUpMsg(`✓ ${updatedCount} updated, ${addedCount} added${epaChanged ? `, ${epaChanged} EPA # changed` : ""}${skipped ? `, ${skipped} skipped` : ""}.`);
-      setTimeout(() => setChemUpMsg(""), 4000);
+      setChemUpMsg(`✓ ${updatedCount} updated, ${addedCount} added${priced ? `, ${priced} priced` : ""}${epaChanged ? `, ${epaChanged} EPA # changed` : ""}${skipped ? `, ${skipped} skipped` : ""}.`);
+      if (badPrices.length) showToast(`Price not loaded for ${badPrices.join(", ")}: its Price Unit doesn't fit the product (use gal or oz for liquids, lb or dry oz for dry).`);
+      setTimeout(() => setChemUpMsg(""), badPrices.length ? 8000 : 4000);
     };
     reader.readAsText(file);
     e.target.value = "";
@@ -7252,9 +7276,9 @@ export default function App() {
             <div style={{...cardT, padding:"18px 20px"}}>
               <div style={sectionTitleT}>Upload Chemical List (CSV)</div>
               <div style={{ fontSize:12.5, color: theme.ink2, marginBottom:12, lineHeight:1.55 }}>
-                CSV format: <code style={{ background: theme.tintGreen, color: theme.onGreen, padding:"1px 6px", borderRadius:5 }}>ID, Name, EPA #, REI, Unit, Formulation Type, Container Size, Active Ingredient</code> — first row is header.<br/>
+                CSV format: <code style={{ background: theme.tintGreen, color: theme.onGreen, padding:"1px 6px", borderRadius:5 }}>ID, Name, EPA #, REI, Unit, Formulation Type, Container Size, Active Ingredient, Price, Price Unit</code> — first row is header.<br/>
                 <span style={{ fontSize:11.5, color: theme.mut }}>Download the library below, fill in <strong>Active Ingredient</strong> from the product labels, then re-upload — rows with a matching ID or name are <strong>updated in place</strong>, not duplicated. Values containing commas are fine.</span><br/>
-                <span style={{ fontSize:11.5, color: theme.mut }}>Unit options: <strong>oz</strong> (liquid fl oz), <strong>dry oz</strong> (dry ounce → shows lb+oz), <strong>lb</strong> &nbsp;·&nbsp; Form type: <strong>L, SC, CS, E, EC, S, WDG, WP, D, A</strong> &nbsp;·&nbsp; Container size in gal (oz) or lb (dry/lb); leave blank for tote/bulk</span>
+                <span style={{ fontSize:11.5, color: theme.mut }}>Unit options: <strong>oz</strong> (liquid fl oz), <strong>dry oz</strong> (dry ounce → shows lb+oz), <strong>lb</strong> &nbsp;·&nbsp; Form type: <strong>L, SC, CS, E, EC, S, WDG, WP, D, A</strong> &nbsp;·&nbsp; Container size in gal (oz) or lb (dry/lb); leave blank for tote/bulk &nbsp;·&nbsp; Price per <strong>gal</strong>, <strong>oz</strong>, <strong>lb</strong> or <strong>dry oz</strong> (Price Unit), optional</span>
               </div>
               <div style={{ display:"flex", gap:10, alignItems:"center" }}>
                 <button onClick={() => chemFileRef.current.click()} style={{ ...addBtnT(), minHeight:40, padding:"0 18px" }}>📂 Upload CSV</button>
