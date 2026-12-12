@@ -8250,17 +8250,14 @@ export default function App() {
                     {currentOrg?.plan === "pro" ? "⭐ Pro — all members have Pro access" : "Basic — upgrade to give all members Pro access"}
                   </div>
                 </div>
-                <button onClick={async () => {
-                  const newPlan = currentOrg?.plan === "pro" ? "basic" : "pro";
-                  const { error } = await supabase.from("organizations").update({ plan: newPlan }).eq("id", currentOrg.id);
-                  if (error) showToast(error.message);
-                  else { setCurrentOrg(o => ({ ...o, plan: newPlan })); showToast(newPlan === "pro" ? "Upgraded to Pro" : "Downgraded to Basic", "success"); }
-                }} style={(currentOrg?.plan === "pro"
-                  ? { ...softBtnT, background: theme.tintAmber, color: theme.amber }
-                  : { ...softBtnT, background: theme.green, color:"#fff" }
-                )}>
-                  {currentOrg?.plan === "pro" ? "Downgrade to Basic" : "Upgrade to ⭐ Pro"}
-                </button>
+                {/* Plan changes are server-side only (Stripe webhook). Until Stripe is
+                    wired, upgrades go through email. */}
+                {currentOrg?.plan !== "pro" && (
+                  <a href="mailto:bryce@boomlog.app?subject=Upgrade%20to%20BoomLog%20Pro"
+                    style={{ ...softBtnT, background: theme.green, color:"#fff", textDecoration:"none" }}>
+                    Contact us to upgrade
+                  </a>
+                )}
               </div>
             )}
 
