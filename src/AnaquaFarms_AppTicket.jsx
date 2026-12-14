@@ -1861,7 +1861,6 @@ export default function App() {
   const [authPassword, setAuthPassword] = useState("");
   const [authError,    setAuthError]    = useState("");
   const [authWorking,  setAuthWorking]  = useState(false);
-  const [userPlan,     setUserPlan]     = useState("basic");
 
   // ── Org state
   const [currentOrg,    setCurrentOrg]    = useState(null);
@@ -2137,16 +2136,10 @@ export default function App() {
     });
     const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
       setSession(session);
-      if (!session) { setUserPlan("basic"); setCurrentOrg(null); setUserRole(null); setOrgMembers([]); setShowOrgCreate(false); }
+      if (!session) { setCurrentOrg(null); setUserRole(null); setOrgMembers([]); setShowOrgCreate(false); }
     });
     return () => subscription.unsubscribe();
   }, []);
-
-  useEffect(() => {
-    if (!session) return;
-    supabase.from("profiles").select("plan").eq("id", session.user.id).single()
-      .then(({ data }) => { if (data) setUserPlan(data.plan); });
-  }, [session]);
 
   useEffect(() => {
     if (!session) return;
@@ -2305,7 +2298,7 @@ export default function App() {
     setAuthWorking(false);
   }
 
-  const isPro      = userPlan === "pro" || currentOrg?.plan === "pro";
+  const isPro      = currentOrg?.plan === "pro";
   const isOwner    = userRole === "owner";
   const isViewer   = userRole === "viewer" || userRole === "applicator";
   const isMetric   = currentOrg?.unit_system === "metric";

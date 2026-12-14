@@ -35,8 +35,6 @@ const RECORD_TABLES: Record<string, { table: string; columns: string }> = {
   pests:                    { table: "pests", columns: "id, name" },
   crop_seasons:             { table: "crop_seasons", columns: "crop_name, season" },
   organization:             { table: "organizations", columns: "name, farm_zip, farm_lat, farm_lng, crops, unit_system" },
-  farmmobile_spray_records: { table: "farmmobile_efr", columns: "efr_fmid, fld_nm, fld_fmid, product, spray_acre, bound_acre, avg_rate, sp_strt, sp_end, synced_at" },
-  farmmobile_operations:    { table: "farmmobile_pucs", columns: "puc_fmid, puc_name, operation_date, time_start, time_end, coverage_acres, avg_rate_gpa, synced_at" },
 };
 const FILTER_OPS = ["eq", "neq", "gt", "gte", "lt", "lte", "ilike", "is"] as const;
 const MAX_RESULT_CHARS = 120_000;
@@ -49,8 +47,7 @@ const QUERY_TOOL = {
     "chemicals lists products with rates, EPA #, active ingredient and per-tank amounts; field_schedule lists each field on the ticket " +
     "with its acres, planned and actual start/end times, dates and field weather), fields (field library: acres, crop, traits), " +
     "chemicals (chemical library with label data), equipment, licensed_applicators, non_licensed_applicators, pests, crop_seasons, " +
-    "organization (farm settings), farmmobile_spray_records (as-applied records synced from FarmMobile: field, product, sprayed acres, " +
-    "average rate, start/end), farmmobile_operations (FarmMobile machine operations). Filters combine with AND. Use ilike with % wildcards " +
+    "organization (farm settings). Filters combine with AND. Use ilike with % wildcards " +
     "for partial, case-insensitive text matches. JSON columns such as chemicals and field_schedule can't be filtered; fetch the tickets " +
     "and read them. For questions spanning many tickets, pass columns to fetch only what you need (e.g. ticket_number, date, chemicals). " +
     "Call this as many times as needed.",
@@ -164,6 +161,32 @@ Deno.serve(async (req) => {
   }
 
   const { action, ...payload } = body as { action: string; [key: string]: unknown };
+
+  // Every AI action is a Pro feature: the caller must be signed in and an active
+  // member of an organization whose plan is pro. organizations.plan is server-only,
+  // so reading it with the caller's own login can't be spoofed.
+  const authed = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_ANON_KEY")!, {
+    global: { headers: { Authorization: req.headers.get("Authorization") ?? "" } },
+    auth: { persistSession: false },
+  });
+  const { data: { user } } = await authed.auth.getUser();
+  if (!user) {
+    return new Response(JSON.stringify({ error: "Sign in required" }), {
+      status: 401, headers: { ...CORS, "Content-Type": "application/json" },
+    });
+  }
+  const { data: proOrgs } = await authed
+    .from("org_memberships")
+    .select("org_id, organizations!inner(plan)")
+    .eq("user_id", user.id)
+    .eq("status", "active")
+    .eq("organizations.plan", "pro")
+    .limit(1);
+  if (!proOrgs?.length) {
+    return new Response(JSON.stringify({ error: "Pro plan required" }), {
+      status: 403, headers: { ...CORS, "Content-Type": "application/json" },
+    });
+  }
   let systemPrompt: string;
   let userMessage: string;
   let useWebSearch = false;
@@ -323,7 +346,7 @@ Deno.serve(async (req) => {
       const advisorSystem =
         'You are the farm records advisor for this operation. You can look up all of its records with the query_records tool: ' +
         'application tickets (with per-field start/stop times and field weather), the field library, chemical library, equipment, ' +
-        'applicators, pests, crop seasons, farm settings and FarmMobile as-applied records. ' +
+        'applicators, pests, crop seasons and farm settings. ' +
         `Today is ${today} (US Central). Ticket dates are YYYY-MM-DD.\n\n` +
         'Always look records up before answering a question about them; never answer from memory or guess. If one lookup ' +
         'isn\'t enough, make more. If the records don\'t contain the answer, say so in one sentence.\n' +
