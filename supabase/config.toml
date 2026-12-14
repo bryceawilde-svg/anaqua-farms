@@ -5,3 +5,8 @@ project_id = "mlxaljozizaarvdcssew"
 # it requires a live rei_links token and returns only that org's posting.
 [functions.rei-report]
 verify_jwt = false
+
+# The function checks the login and the Pro plan itself. The platform's own JWT
+# check stays off because it may not accept this project's ES256 signing keys.
+[functions.ai-assistant]
+verify_jwt = false
