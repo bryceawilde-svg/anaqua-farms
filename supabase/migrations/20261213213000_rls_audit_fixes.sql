@@ -34,8 +34,9 @@ GRANT EXECUTE ON FUNCTION public.create_organization(text) TO authenticated, ser
 GRANT EXECUTE ON FUNCTION public.claim_pending_invites() TO authenticated, service_role;
 GRANT EXECUTE ON FUNCTION public.create_field_with_boundary(text, text, text, uuid, uuid) TO authenticated, service_role;
 
--- 3. match_farmmobile_pucs (created in the dashboard, not in a migration) runs as the
---    caller, so RLS on farmmobile_pucs and fields applies, and signed-out users can't call it.
-ALTER FUNCTION public.match_farmmobile_pucs(uuid, bigint, date, integer) SECURITY INVOKER;
-REVOKE EXECUTE ON FUNCTION public.match_farmmobile_pucs(uuid, bigint, date, integer) FROM PUBLIC, anon;
-GRANT EXECUTE ON FUNCTION public.match_farmmobile_pucs(uuid, bigint, date, integer) TO authenticated, service_role;
+-- 3. Remove the FarmMobile tables and their match function (created in the dashboard,
+--    never in a migration, unused by the app). Bryce chose to drop them rather than fix
+--    the function's access check.
+DROP FUNCTION IF EXISTS public.match_farmmobile_pucs(uuid, bigint, date, integer);
+DROP TABLE IF EXISTS public.farmmobile_pucs;
+DROP TABLE IF EXISTS public.farmmobile_efr;
