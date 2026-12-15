@@ -3,6 +3,15 @@
 # not redirect it on its own even once a primary domain is set, so an auth link or
 # a bookmark landing there strands the user in a signed-out copy of the app. This
 # rule has to stay above the SPA catch-all — first match wins.
+# Except its service worker: an old worker cached on a phone keeps serving a stale
+# build and never sees the 301 below, and it can't update through a redirect. This
+# hands it a worker that removes itself, after which the 301 takes over.
+[[redirects]]
+  from = "https://fancy-heliotrope-5cae85.netlify.app/sw.js"
+  to = "/sw-retire.js"
+  status = 200
+  force = true
+
 [[redirects]]
   from = "https://fancy-heliotrope-5cae85.netlify.app/*"
   to = "https://boomlog.app/:splat"
@@ -16,6 +25,12 @@
 
 [[headers]]
   for = "/sw.js"
+  [headers.values]
+    Cache-Control = "no-cache"
+    Service-Worker-Allowed = "/"
+
+[[headers]]
+  for = "/sw-retire.js"
   [headers.values]
     Cache-Control = "no-cache"
     Service-Worker-Allowed = "/"
