@@ -6,6 +6,8 @@ import FieldMapPicker from "./FieldMapPicker";
 import BoundaryAssignMap from "./BoundaryAssignMap";
 import ApplicatorView from "./ApplicatorView";
 import FieldHistoryMap from "./FieldHistoryMap";
+import ScoutingView from "./ScoutingView";
+import ScoutingForm from "./ScoutingForm";
 import TargetZoneBadge, { isTargetZone } from "./TargetZoneBadge";
 import { SetupWizard, GetStartedCard, EmptyLibrary } from "./Onboarding";
 import { buildSetupSteps } from "./utils/setupSteps";
@@ -3421,6 +3423,7 @@ export default function App() {
   const [editingChemId,   setEditingChemId]   = useState(null);
   const [editChemDraft,   setEditChemDraft]   = useState({});
   const [addChemOpen,     setAddChemOpen]     = useState(false);
+  const [cabScoutOpen,    setCabScoutOpen]    = useState(false);  // "Log scouting" from the cab
 
   const findChemDup = (name, epa) => {
     const n = name?.trim().toLowerCase();
@@ -3800,6 +3803,8 @@ export default function App() {
   const deskNav = [
     { key:"log", label:"Tickets", go:() => setView("log"), active: view === "log" || view === "form",
       icon: navIcon(<><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/></>) },
+    { key:"scouting", label:"Scouting", go:() => setView("scouting"), active: view === "scouting",
+      icon: navIcon(<><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5M11 8v6M8 11h6"/></>) },
     { key:"applicator", label: isViewer ? "Applications" : "Cab", go:() => setView("applicator"), active: view === "applicator", badge: queuedCount,
       icon: navIcon(<><path d="M3 16V6h11v10M14 9h4l3 3v4h-7"/><circle cx="7" cy="18" r="2"/><circle cx="17.5" cy="18" r="2"/></>) },
     { key:"fieldMgr", label:"Fields", go:() => setView("fieldMgr"), active: view === "fieldMgr",
@@ -3823,6 +3828,22 @@ export default function App() {
     setView("log");
     setTimeout(() => document.getElementById(`ticket-${t.id}`)?.scrollIntoView({ block:"start", behavior:"smooth" }), 80);
   };
+  const openTicketById = (id) => {
+    const t = tickets.find(x => x.id === id);
+    if (t) openTicketFromMap(t); else showToast("That ticket isn't in your ticket list.");
+  };
+  // Scouting "Make ticket": only the fields, the crop (when they all share one) and the
+  // target pests. No chemical, rate, EPA # or REI — products are picked as usual.
+  const makeTicketFromScouting = (obs) => {
+    const fieldIds = [...new Set(obs.map(o => o.field_id))];
+    const selectedFields = fieldIds.map(id => fieldLibrary.find(f => f.id === id)).filter(Boolean);
+    const crops = [...new Set(selectedFields.map(f => f.crop).filter(Boolean))];
+    const pests = [];
+    for (const o of obs) if (!pests.some(p => p.toLowerCase() === o.pest.trim().toLowerCase())) pests.push(o.pest.trim());
+    setForm({ ...blank(), selectedFields, crop: crops.length === 1 ? crops[0] : "", targetPest: pests });
+    setEditingId(null);
+    setView("form");
+  };
   const newTicket = () => { setForm(blank()); setEditingId(null); setView("form"); };
   const deleteEditingTicket = async () => {
     if (!window.confirm("Delete this ticket? This cannot be undone.")) return;
@@ -3836,6 +3857,7 @@ export default function App() {
   const deskPage = view === "form" ? [editingId ? "Edit Ticket" : "New Ticket",
         editingId ? `Editing · No. ${String(tickets.find(t => t.id === editingId)?.ticketNumber || "").padStart(3, "0")}` : `Draft · No. ${nextTicketNo}`]
     : view === "log" ? ["Tickets", `${currentOrg?.name || "Your farm"} · ${tickets.length} record${tickets.length !== 1 ? "s" : ""}`]
+    : view === "scouting" ? ["Scouting", "Open problems by field — crossed off when the field is sprayed for them"]
     : view === "applicator" ? [isViewer ? "Applications" : "Cab", `${queuedCount} queued · live application queue`]
     : view === "fieldMgr" ? ["Fields", "Field library, boundaries & imports"]
     : view === "fieldMap" ? ["Map", "Tap a field to see every ticket that included it"]
@@ -3873,6 +3895,7 @@ export default function App() {
             <div style={{ fontSize:23, fontWeight:800, letterSpacing:"-0.01em" }}>
               {view === "form" ? (editingId ? "Edit Ticket" : "New Ticket")
                 : view === "log" ? "Tickets"
+                : view === "scouting" ? "Scouting"
                 : view === "applicator" ? "Cab"
                 : view === "fieldMap" ? "Field Map"
                 : ["fieldMgr","equipMgr","chemMgr"].includes(view) ? "Library"
@@ -3887,6 +3910,7 @@ export default function App() {
                 : view === "log" ? `${currentOrg?.name || "Your farm"} · ${tickets.length} record${tickets.length!==1?"s":""}`
                 : view === "applicator" ? `${tickets.filter(t=>t.team_view && t.queue_status !== "completed").length} queued · tap a ticket to spray`
                 : view === "fieldMap" ? "Tap a field to see its spray history"
+                : view === "scouting" ? "Open problems by field"
                 : null}
             </div>
           </div>
@@ -3927,6 +3951,19 @@ export default function App() {
                   </svg>
                 </button>
               )}
+            </div>
+          )}
+          {/* Tickets | Scouting — phones reach Scouting from the Tickets tab */}
+          {!isViewer && ["log","scouting"].includes(view) && (
+            <div style={{ display:"flex", gap:6, width:"100%", marginTop:12 }}>
+              {[["log","Tickets"],["scouting","Scouting"]].map(([v,l]) => (
+                <button key={v} onClick={() => setView(v)} style={{
+                  flex:1, padding:"7px 0", border:"none", borderRadius:9, cursor:"pointer",
+                  fontSize:12.5, fontWeight:700,
+                  background: view === v ? "rgba(255,255,255,0.95)" : "rgba(255,255,255,0.14)",
+                  color:      view === v ? theme.header           : "#fff",
+                }}>{l}</button>
+              ))}
             </div>
           )}
           {/* Library sub-nav — lives in the header, right under the "Library" title */}
@@ -4054,7 +4091,24 @@ export default function App() {
           </div>
         )}
 
+        {/* ══ SCOUTING ════════════════════════════════════════════════════════════ */}
+        {view === "scouting" && !isViewer && (
+          <ScoutingView fields={fieldLibrary} pests={pestLibrary} tickets={tickets} orgId={currentOrg?.id} userId={session.user.id}
+            canEdit={userRole !== "viewer"} theme={theme} isMobile={isMobile} styles={{ cardT, inp, sel, labelT, softBtnT, addBtnT }}
+            showToast={showToast} onMakeTicket={makeTicketFromScouting} onOpenTicket={openTicketById} />
+        )}
+
         {/* ══ APPLICATOR VIEW ══════════════════════════════════════════════════════ */}
+        {view === "applicator" && !cabDetailOpen && (
+          <button onClick={() => setCabScoutOpen(true)} style={{
+            width:"100%", border:`1.5px dashed ${theme.dash}`, borderRadius:13, padding:12, marginBottom:10,
+            background: theme.card, color: theme.onGreen, fontSize:14, fontWeight:800, cursor:"pointer", fontFamily:"inherit",
+          }}>+ Log scouting</button>
+        )}
+        {cabScoutOpen && (
+          <ScoutingForm fields={fieldLibrary} pests={pestLibrary} orgId={currentOrg?.id} theme={theme} isMobile={isMobile}
+            styles={{ cardT, inp, sel, labelT, softBtnT, addBtnT }} showToast={showToast} onClose={() => setCabScoutOpen(false)} />
+        )}
         {view === "applicator" && (
           <ApplicatorView
             tickets={tickets.filter(t => t.team_view).slice().reverse()}
@@ -8655,7 +8709,7 @@ export default function App() {
             <button key={v} onClick={() => setView(v)} style={{
               flex:1, background:"none", border:"none", cursor:"pointer",
               display:"flex", flexDirection:"column", alignItems:"center", gap:3, padding:"6px 0",
-              color: view===v ? theme.green : theme.navOff, fontSize:10, fontWeight:700,
+              color: (view===v || (v==="log" && view==="scouting")) ? theme.green : theme.navOff, fontSize:10, fontWeight:700,
             }}>
               <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">{outer}{inner}</svg>
               <span>{label}</span>
