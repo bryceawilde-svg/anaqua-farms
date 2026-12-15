@@ -2373,21 +2373,22 @@ export default function App() {
     setCurrentOrg(prev => ({ ...prev, ...patch }));
 
     if (data.equipment) {
-      const rec = { id: Date.now(), name: data.equipment.name, acresPerHour: data.equipment.acresPerHour };
-      setEquipment([rec]);
-      const { error: eqErr } = await supabase.from("equipment").upsert({
-        id: rec.id, name: rec.name, acres_per_hour: rec.acresPerHour,
+      // The database assigns the id; read it back so the local record matches the row.
+      const rec = { name: data.equipment.name, acresPerHour: data.equipment.acresPerHour };
+      const { data: eqRow, error: eqErr } = await supabase.from("equipment").insert({
+        name: rec.name, acres_per_hour: rec.acresPerHour,
         user_id: session.user.id, org_id: currentOrg.id,
-      });
+      }).select("id").single();
       if (eqErr) showToast("The sprayer didn't save: " + eqErr.message);
+      else setEquipment([{ ...rec, id: eqRow.id }]);
     }
     if (data.licensed) {
-      const rec = { id: Date.now() + 1, name: data.licensed.name, license: data.licensed.license };
-      setLicensed([rec]);
-      const { error: licErr } = await supabase.from("licensed_applicators").upsert({
+      const rec = { name: data.licensed.name, license: data.licensed.license };
+      const { data: licRow, error: licErr } = await supabase.from("licensed_applicators").insert({
         ...rec, user_id: session.user.id, org_id: currentOrg.id,
-      });
+      }).select("id").single();
       if (licErr) showToast("The applicator didn't save: " + licErr.message);
+      else setLicensed([{ ...rec, id: licRow.id }]);
     }
 
     setWizardOpen(false);
@@ -3500,7 +3501,8 @@ export default function App() {
         if (newPrice === undefined) { badPrices.push(name); newPrice = null; }
         if (newPrice != null) priced++;
         recs.push({
-          id: match ? match.id : Date.now() + addedCount,
+          // New products get no id here: the database assigns it on insert.
+          ...(match ? { id: match.id } : {}),
           name,
           epa:  epa  || match?.epa || "NA",
           rei:  rei  || match?.rei || "",
@@ -3516,17 +3518,29 @@ export default function App() {
         });
         match ? updatedCount++ : addedCount++;
       });
-      setChemicals(prev => {
-        const byId = new Map(recs.map(r => [r.id, r]));
-        const seen = new Set(prev.map(c => c.id));
-        return prev.map(c => byId.get(c.id) || c).concat(recs.filter(r => !seen.has(r.id)));
-      });
-      supabase.from("chemicals").upsert(recs.map(a => {
+      const updates = recs.filter(r => r.id != null);
+      const adds    = recs.filter(r => r.id == null);
+      const toRow = (a) => {
         const { formType: ft, containerSize: cs, activeIngredient: ai, sdsUrl: sds, ...rest } = a;
         return { ...rest, form_type: ft, container_size: cs ?? null, active_ingredient: ai?.trim() || null, sds_url: sds?.trim() || null, user_id: session.user.id, org_id: currentOrg?.id };
-      })).then(({ error }) => {
-        if (error) showToast("Failed to import chemicals: " + error.message);
-      });
+      };
+      if (updates.length) {
+        setChemicals(prev => {
+          const byId = new Map(updates.map(r => [r.id, r]));
+          return prev.map(c => byId.get(c.id) || c);
+        });
+        supabase.from("chemicals").upsert(updates.map(toRow)).then(({ error }) => {
+          if (error) showToast("Failed to import chemicals: " + error.message);
+        });
+      }
+      if (adds.length) {
+        // Added products join the library from the rows the database returns, so each
+        // one carries the id it was actually given.
+        supabase.from("chemicals").insert(adds.map(toRow)).select("*").then(({ data: added, error }) => {
+          if (error) { showToast("Failed to import chemicals: " + error.message); return; }
+          setChemicals(prev => prev.concat((added || []).map(ch => ({ ...ch, formType: ch.form_type || ch.formType || "L", containerSize: ch.container_size ?? ch.containerSize ?? null, activeIngredient: ch.active_ingredient ?? ch.activeIngredient ?? "", sdsUrl: ch.sds_url ?? ch.sdsUrl ?? "" }))));
+        });
+      }
       setChemUpMsg(`✓ ${updatedCount} updated, ${addedCount} added${priced ? `, ${priced} priced` : ""}${epaChanged ? `, ${epaChanged} EPA # changed` : ""}${skipped ? `, ${skipped} skipped` : ""}.`);
       if (badPrices.length) showToast(`Price not loaded for ${badPrices.join(", ")}: its Price Unit doesn't fit the product (use gal or oz for liquids, lb or dry oz for dry).`);
       setTimeout(() => setChemUpMsg(""), badPrices.length ? 8000 : 4000);
@@ -3542,11 +3556,11 @@ export default function App() {
     const dup = findChemDup(newChem.name, newChem.epa);
     if (dup) { setChemDupWarning(`Already in library: "${dup.name}" (EPA ${dup.epa})`); return; }
     setChemDupWarning("");
-    const newChemRec = { ...newChem, id: Date.now(), containerSize: newChem.containerSize ? parseFloat(newChem.containerSize) : null, price: parsePrice(newChem.price) };
-    setChemicals(c => [...c, newChemRec]);
+    const newChemRec = { ...newChem, containerSize: newChem.containerSize ? parseFloat(newChem.containerSize) : null, price: parsePrice(newChem.price) };
     const { formType: ft, containerSize: cs, activeIngredient: ai, sdsUrl: sds, ...chemRest } = newChemRec;
-    supabase.from("chemicals").upsert({ ...chemRest, form_type: ft, container_size: cs ?? null, active_ingredient: ai?.trim() || null, sds_url: sds?.trim() || null, user_id: session.user.id, org_id: currentOrg?.id }).then(({ error }) => {
-      if (error) showToast("Failed to save chemical: " + error.message);
+    supabase.from("chemicals").insert({ ...chemRest, form_type: ft, container_size: cs ?? null, active_ingredient: ai?.trim() || null, sds_url: sds?.trim() || null, user_id: session.user.id, org_id: currentOrg?.id }).select("id").single().then(({ data: row, error }) => {
+      if (error) { showToast("Failed to save chemical: " + error.message); return; }
+      setChemicals(c => [...c, { ...newChemRec, id: row.id }]);
     });
     setNewChem({ name:"", epa:"", rei:"", unit:"oz", formType:"L", containerSize:"", activeIngredient:"", sdsUrl:"", price:"" });
   };
@@ -7079,19 +7093,17 @@ export default function App() {
             const name = addPersonDraft.name.trim();
             if (!name) return;
             if (addPersonDraft.licensed) {
-              // id is a global primary key with no sequence, so it can't be numbered
-              // from this org's own rows — a new org would start at 1 and collide
-              // with another farm's record. Date.now() is what chemicals already use.
-              const rec = { id: Date.now(), name, license: addPersonDraft.license.trim() };
-              setLicensed(ops => [...ops, rec]);
-              supabase.from("licensed_applicators").upsert({ ...rec, user_id: session.user.id, org_id: currentOrg?.id }).then(({ error }) => {
-                if (error) showToast("Failed to save applicator: " + error.message);
+              // The database assigns the id from its sequence; read it back for the list.
+              const rec = { name, license: addPersonDraft.license.trim() };
+              supabase.from("licensed_applicators").insert({ ...rec, user_id: session.user.id, org_id: currentOrg?.id }).select("id").single().then(({ data: row, error }) => {
+                if (error) { showToast("Failed to save applicator: " + error.message); return; }
+                setLicensed(ops => [...ops, { ...rec, id: row.id }]);
               });
             } else {
-              const rec = { id: Date.now(), name };
-              setNonLicensed(ops => [...ops, rec]);
-              supabase.from("non_licensed_applicators").upsert({ ...rec, user_id: session.user.id, org_id: currentOrg?.id }).then(({ error }) => {
-                if (error) showToast("Failed to save applicator: " + error.message);
+              const rec = { name };
+              supabase.from("non_licensed_applicators").insert({ ...rec, user_id: session.user.id, org_id: currentOrg?.id }).select("id").single().then(({ data: row, error }) => {
+                if (error) { showToast("Failed to save applicator: " + error.message); return; }
+                setNonLicensed(ops => [...ops, { ...rec, id: row.id }]);
               });
             }
             setAddPersonDraft({ name:"", licensed:true, license:"" });
@@ -7209,10 +7221,9 @@ export default function App() {
                   const name = nameEl.value.trim();
                   if (!name) return alert("Enter an equipment name.");
                   const aph = parseFloat(aphEl.value) || 75;
-                  const newEquipRec = { id: Date.now(), name, acresPerHour: aph };
-                  setEquipment(eq => [...eq, newEquipRec]);
-                  supabase.from("equipment").upsert({ id: newEquipRec.id, name: newEquipRec.name, acres_per_hour: aph, user_id: session.user.id, org_id: currentOrg?.id }).then(({ error }) => {
-                    if (error) showToast("Failed to save equipment: " + error.message);
+                  supabase.from("equipment").insert({ name, acres_per_hour: aph, user_id: session.user.id, org_id: currentOrg?.id }).select("id").single().then(({ data: row, error }) => {
+                    if (error) { showToast("Failed to save equipment: " + error.message); return; }
+                    setEquipment(eq => [...eq, { id: row.id, name, acresPerHour: aph }]);
                   });
                   nameEl.value = "";
                   aphEl.value  = "75";
