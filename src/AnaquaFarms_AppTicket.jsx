@@ -2802,6 +2802,13 @@ export default function App() {
         fieldWeather:     prev.fieldWeather     ?? fs.fieldWeather,
       };
     });
+    // Re-derive the cab queue status from the new field list. Adding fields to a
+    // completed ticket must reopen it, or it stays filed under "Completed" in the cab.
+    const allFieldsDone = fieldSchedule.length > 0 && fieldSchedule.every(fs => fs.actualTimeEnd);
+    const anyFieldStarted = fieldSchedule.some(fs => fs.actualTimeStart || fs.actualTimeEnd);
+    const queueStatus = allFieldsDone ? "completed"
+      : anyFieldStarted ? "in_progress"
+      : "queued";
     const computedEnd   = fieldSchedule.length ? fieldSchedule[fieldSchedule.length - 1].timeEnd : form.timeEnd;
     const mainCalc = calcTotals({ ...form, totalAcres });
     const resolvedEquipType = form.equipmentType === "__other__" ? (form.equipmentTypeCustom || "") : form.equipmentType;
@@ -2813,6 +2820,7 @@ export default function App() {
       id: editingId || Date.now(),
       timeStart: form.timeStart, timeEnd: computedEnd || form.timeEnd,
       fieldSchedule,
+      queue_status: queueStatus,
       targetPest: Array.isArray(form.targetPest) ? form.targetPest : [],
       airTemp: form.airTemp, primeBoom: form.primeBoom, flushCleanout: form.flushCleanout,
       equipmentType: resolvedEquipType,
@@ -2853,6 +2861,7 @@ export default function App() {
       chemicals:                  t.chemicals,
       chem_rows:                  t.chemRows,
       field_schedule:             t.fieldSchedule,
+      queue_status:               t.queue_status,
     });
 
     // The phone sometimes never hears back even though the save went through, which left
