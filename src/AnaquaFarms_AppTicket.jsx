@@ -51,6 +51,14 @@ const CROPS_LIST = [
 ];
 const WIND_DIRS  = ["N","NE","E","SE","S","SW","W","NW"];
 
+// Read the reset-link hash at load, before the supabase client strips it from the
+// URL: "type=recovery" means open Set new password; an error means the link is spent.
+const RESET_HASH = typeof window !== "undefined" ? new URLSearchParams(window.location.hash.slice(1)) : new URLSearchParams();
+const RESET_LINK_OPENED = RESET_HASH.get("type") === "recovery";
+const RESET_LINK_ERROR  = RESET_HASH.get("error_code") === "otp_expired"
+  ? "That reset link has expired or was already used. Request a new one below."
+  : (RESET_HASH.get("error_description") || "").replace(/\+/g, " ");
+
 // ── Responsive helpers ────────────────────────────────────────────────────────
 function useIsMobile(bp = 640) {
   const [mobile, setMobile] = useState(() => typeof window !== "undefined" ? window.innerWidth < bp : false);
@@ -1858,11 +1866,15 @@ export default function App() {
   // ── Auth state
   const [session,      setSession]      = useState(null);
   const [authLoading,  setAuthLoading]  = useState(true);
-  const [authView,     setAuthView]     = useState("login");
+  const [authView,     setAuthView]     = useState(RESET_LINK_ERROR ? "forgot" : "login");
   const [authEmail,    setAuthEmail]    = useState("");
   const [authPassword, setAuthPassword] = useState("");
-  const [authError,    setAuthError]    = useState("");
+  const [authError,    setAuthError]    = useState(RESET_LINK_ERROR);
   const [authWorking,  setAuthWorking]  = useState(false);
+  const [authNotice,   setAuthNotice]   = useState("");
+  const [pwRecovery,   setPwRecovery]   = useState(RESET_LINK_OPENED);
+  const [newPassword,  setNewPassword]  = useState("");
+  const [newPassword2, setNewPassword2] = useState("");
 
   // ── Org state
   const [currentOrg,    setCurrentOrg]    = useState(null);
@@ -2136,8 +2148,10 @@ export default function App() {
       setSession(session);
       setAuthLoading(false);
     });
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
       setSession(session);
+      if (event === "PASSWORD_RECOVERY") setPwRecovery(true);
+      if (!session) setPwRecovery(false);
       if (!session) { setCurrentOrg(null); setUserRole(null); setOrgMembers([]); setShowOrgCreate(false); }
     });
     return () => subscription.unsubscribe();
@@ -2298,6 +2312,27 @@ export default function App() {
     if (error) setAuthError(error.message);
     else setAuthError("Check your email for a confirmation link — it may land in spam.");
     setAuthWorking(false);
+  }
+
+  async function handleForgotPassword() {
+    setAuthWorking(true); setAuthError(""); setAuthNotice("");
+    // Same redirect rule as sign-up: the link opens boomlog.app, which must be on
+    // the project's redirect allow-list in the Supabase dashboard.
+    const { error } = await supabase.auth.resetPasswordForEmail(authEmail.trim(), { redirectTo: authRedirectTo() });
+    if (error) setAuthError(error.message);
+    else setAuthNotice("If that email has a BoomLog account, a reset link is on its way. Check spam too.");
+    setAuthWorking(false);
+  }
+
+  async function handleSetNewPassword() {
+    if (newPassword.length < 6) { setAuthError("Use at least 6 characters."); return; }
+    if (newPassword !== newPassword2) { setAuthError("The two passwords don't match."); return; }
+    setAuthWorking(true); setAuthError("");
+    const { error } = await supabase.auth.updateUser({ password: newPassword });
+    setAuthWorking(false);
+    if (error) { setAuthError(error.message); return; }
+    setPwRecovery(false); setNewPassword(""); setNewPassword2("");
+    showToast("Password updated.", "success");
   }
 
   const isPro      = currentOrg?.plan === "pro";
@@ -3664,6 +3699,80 @@ export default function App() {
 
   if (authLoading) return splash;
 
+  // Opened from a reset email: the link signs them in, then they pick a new password here.
+  if (session && pwRecovery) return (
+    <div style={entryPage}>
+      {isMobile ? entryHero("Set new password", session.user?.email) : entryBrand}
+      <div style={isMobile ? undefined : entryRight}>
+      <div style={entryCard(380)}>
+        {!isMobile && (
+          <div style={{ marginBottom:20 }}>
+            <div style={{ fontWeight:800, fontSize:22, color: theme.ink, letterSpacing:"-0.01em" }}>Set new password</div>
+            <div style={{ fontSize:13, color: theme.mut, marginTop:3 }}>{session.user?.email}</div>
+          </div>
+        )}
+        <div style={{ display:"flex", flexDirection:"column", gap: isMobile ? 12 : 10 }}>
+          <input type="password" placeholder="New password" autoComplete="new-password" value={newPassword}
+            onChange={e=>{ setNewPassword(e.target.value); setAuthError(""); }} style={entryInput} />
+          <input type="password" placeholder="Confirm new password" autoComplete="new-password" value={newPassword2}
+            onChange={e=>{ setNewPassword2(e.target.value); setAuthError(""); }}
+            onKeyDown={e => e.key==="Enter" && !authWorking && newPassword && newPassword2 && handleSetNewPassword()}
+            style={entryInput} />
+          {authError && (
+            <div style={{ fontSize: isMobile ? 13 : 12.5, color: theme.red, lineHeight:1.5 }}>{authError}</div>
+          )}
+          <button onClick={handleSetNewPassword}
+            disabled={authWorking || !newPassword || !newPassword2}
+            style={entryBtn(authWorking || !newPassword || !newPassword2)}>
+            {authWorking ? "…" : "Save password"}
+          </button>
+          <button onClick={() => { setPwRecovery(false); setAuthError(""); supabase.auth.signOut(); }}
+            style={{ background:"none", border:"none", color: theme.mut, fontSize:13, fontFamily:"inherit", cursor:"pointer", padding:6 }}>
+            Cancel and sign out
+          </button>
+        </div>
+      </div>
+      </div>
+    </div>
+  );
+
+  if (!session && authView === "forgot") return (
+    <div style={entryPage}>
+      {isMobile ? entryHero("Reset password", "We'll email you a link to set a new one.") : entryBrand}
+      <div style={isMobile ? undefined : entryRight}>
+      <div style={entryCard(380)}>
+        {!isMobile && (
+          <div style={{ marginBottom:20 }}>
+            <div style={{ fontWeight:800, fontSize:22, color: theme.ink, letterSpacing:"-0.01em" }}>Reset password</div>
+            <div style={{ fontSize:13, color: theme.mut, marginTop:3 }}>We'll email you a link to set a new one.</div>
+          </div>
+        )}
+        <div style={{ display:"flex", flexDirection:"column", gap: isMobile ? 12 : 10 }}>
+          <input type="email" placeholder="Email" autoComplete="email" value={authEmail}
+            onChange={e=>{ setAuthEmail(e.target.value); setAuthNotice(""); }}
+            onKeyDown={e => e.key==="Enter" && !authWorking && authEmail.trim() && handleForgotPassword()}
+            style={entryInput} />
+          {authError && (
+            <div style={{ fontSize: isMobile ? 13 : 12.5, color: theme.red, lineHeight:1.5 }}>{authError}</div>
+          )}
+          {authNotice && (
+            <div style={{ fontSize: isMobile ? 13 : 12.5, color: theme.onGreen, lineHeight:1.5 }}>{authNotice}</div>
+          )}
+          <button onClick={handleForgotPassword}
+            disabled={authWorking || !authEmail.trim()}
+            style={entryBtn(authWorking || !authEmail.trim())}>
+            {authWorking ? "…" : authNotice ? "Send again" : "Send reset link"}
+          </button>
+          <button onClick={() => { setAuthView("login"); setAuthError(""); setAuthNotice(""); }}
+            style={{ background:"none", border:"none", color: theme.mut, fontSize:13, fontFamily:"inherit", cursor:"pointer", padding:6 }}>
+            ← Back to sign in
+          </button>
+        </div>
+      </div>
+      </div>
+    </div>
+  );
+
   if (!session) return (
     <div style={entryPage}>
       {isMobile ? entryHero("BoomLog", "Application Management") : entryBrand}
@@ -3703,6 +3812,12 @@ export default function App() {
             style={entryBtn(authWorking || !authEmail || !authPassword)}>
             {authWorking ? "…" : authView==="login" ? "Sign In" : "Create Account"}
           </button>
+          {authView === "login" && (
+            <button onClick={() => { setAuthView("forgot"); setAuthError(""); setAuthNotice(""); }}
+              style={{ background:"none", border:"none", color: theme.mut, fontSize:13, fontFamily:"inherit", cursor:"pointer", padding:6 }}>
+              Forgot password?
+            </button>
+          )}
         </div>
         <div style={{ fontSize: isMobile ? 11 : 11.5, color: theme.mut, textAlign:"center", marginTop:14, lineHeight:1.6 }}>
           Your records are isolated from other users.
