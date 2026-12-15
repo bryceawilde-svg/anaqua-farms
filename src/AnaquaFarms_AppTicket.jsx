@@ -1875,6 +1875,7 @@ export default function App() {
   const [pwRecovery,   setPwRecovery]   = useState(RESET_LINK_OPENED);
   const [newPassword,  setNewPassword]  = useState("");
   const [newPassword2, setNewPassword2] = useState("");
+  const [pwChangeOpen, setPwChangeOpen] = useState(false);
 
   // ── Org state
   const [currentOrg,    setCurrentOrg]    = useState(null);
@@ -2331,7 +2332,7 @@ export default function App() {
     const { error } = await supabase.auth.updateUser({ password: newPassword });
     setAuthWorking(false);
     if (error) { setAuthError(error.message); return; }
-    setPwRecovery(false); setNewPassword(""); setNewPassword2("");
+    setPwRecovery(false); setPwChangeOpen(false); setNewPassword(""); setNewPassword2("");
     showToast("Password updated.", "success");
   }
 
@@ -8002,6 +8003,9 @@ export default function App() {
                 </button>
               ))}
               {!isMobile && !editingOrgName && (
+                <button onClick={() => { setPwChangeOpen(o => !o); setAuthError(""); }} style={softBtnT}>Change password</button>
+              )}
+              {!isMobile && !editingOrgName && (
                 <button onClick={() => supabase.auth.signOut()} style={{ ...softBtnT, color: theme.red }}>Sign out</button>
               )}
               </div>
@@ -8012,6 +8016,32 @@ export default function App() {
                 width:"100%", background: theme.card, border:`1.5px solid ${theme.inputLine}`, borderRadius:14,
                 padding:14, fontSize:14, fontWeight:700, color: theme.red, cursor:"pointer", marginBottom:10,
               }}>Sign out</button>
+            )}
+            {isMobile && !pwChangeOpen && (
+              <button onClick={() => { setPwChangeOpen(true); setAuthError(""); }} style={{
+                width:"100%", background: theme.card, border:`1.5px solid ${theme.inputLine}`, borderRadius:14,
+                padding:14, fontSize:14, fontWeight:700, color: theme.ink, cursor:"pointer", marginBottom:10,
+              }}>Change password</button>
+            )}
+            {pwChangeOpen && (
+              <div style={{ ...cardT, padding: isMobile ? "12px" : "14px 18px", marginBottom:10 }}>
+                <div style={{ ...sectionTitleT, marginBottom:8 }}>Change password</div>
+                <div style={{ display:"flex", flexDirection: isMobile ? "column" : "row", gap:8 }}>
+                  <input type="password" placeholder="New password" autoComplete="new-password" value={newPassword}
+                    onChange={e => { setNewPassword(e.target.value); setAuthError(""); }} style={{ ...inp, flex:1, minWidth:0 }} />
+                  <input type="password" placeholder="Confirm new password" autoComplete="new-password" value={newPassword2}
+                    onChange={e => { setNewPassword2(e.target.value); setAuthError(""); }}
+                    onKeyDown={e => e.key==="Enter" && !authWorking && newPassword && newPassword2 && handleSetNewPassword()}
+                    style={{ ...inp, flex:1, minWidth:0 }} />
+                </div>
+                {authError && <div style={{ fontSize:12.5, color: theme.red, marginTop:8 }}>{authError}</div>}
+                <div style={{ display:"flex", gap:8, marginTop:10 }}>
+                  <button onClick={handleSetNewPassword} disabled={authWorking || !newPassword || !newPassword2}
+                    style={addBtnT(!authWorking && !!newPassword && !!newPassword2)}>{authWorking ? "…" : "Save password"}</button>
+                  <button onClick={() => { setPwChangeOpen(false); setNewPassword(""); setNewPassword2(""); setAuthError(""); }}
+                    style={softBtnT}>Cancel</button>
+                </div>
+              </div>
             )}
 
             <div style={isMobile ? undefined : { columnCount: isNarrowDesk ? 1 : 2, columnGap:18 }}>
