@@ -1,0 +1,130 @@
+import { useState } from "react";
+import { supabase } from "./supabaseClient";
+import { PRESSURES } from "./utils/scouting";
+
+
+// "Log scouting": field, pest (from the pest library), pressure, note.
+// Writes straight to Supabase like every other write in the app — there is no offline
+// queue, so with no signal it says so and keeps what was typed for a retry.
+export default function ScoutingForm({ fields, pests, orgId, theme, isMobile, styles, onClose, onSaved, showToast }) {
+  const { inp, sel, labelT } = styles;
+  const [fieldId, setFieldId]   = useState(null);
+  const [fieldQ, setFieldQ]     = useState("");
+  const [pest, setPest]         = useState("");
+  const [pressure, setPressure] = useState("");
+  const [notes, setNotes]       = useState("");
+  const [saving, setSaving]     = useState(false);
+
+  const field = fields.find(f => f.id === fieldId) || null;
+  const q = fieldQ.trim().toLowerCase();
+  const fieldMatches = q ? fields.filter(f => (f.name || "").toLowerCase().includes(q)).slice(0, 8) : [];
+  const ready = !!field && !!pest && !!pressure && !saving;
+
+  const save = async () => {
+    if (!ready) return;
+    setSaving(true);
+    const { data, error } = await supabase.from("scouting_observations")
+      .insert({ org_id: orgId, field_id: field.id, pest, pressure, notes: notes.trim() || null })
+      .select()
+      .single();
+    setSaving(false);
+    if (error) {
+      const offline = typeof navigator !== "undefined" && navigator.onLine === false;
+      showToast(offline ? "No signal — not saved. Try again when you have signal." : "Couldn't save: " + error.message);
+      return;
+    }
+    showToast(`Logged ${pest} on ${field.name}`, "success");
+    onSaved?.(data);
+    onClose();
+  };
+
+  const label = (text) => <label style={{ ...labelT, marginBottom: 6 }}>{text}</label>;
+
+  return (
+    <div style={{ position: "fixed", inset: 0, zIndex: 1200, display: "flex", flexDirection: "column", justifyContent: isMobile ? "flex-end" : "center", alignItems: "center" }}>
+      <div onClick={onClose} style={{ position: "absolute", inset: 0, background: "rgba(10,20,14,0.45)" }} />
+      <div style={{
+        position: "relative", width: isMobile ? "100%" : 480, maxHeight: isMobile ? "90vh" : "86vh", overflowY: "auto", boxSizing: "border-box",
+        background: theme.canvas, borderRadius: isMobile ? "24px 24px 0 0" : 18, padding: isMobile ? "14px 16px max(22px, env(safe-area-inset-bottom))" : "20px 22px",
+        boxShadow: "0 -12px 40px rgba(0,0,0,0.28)",
+      }}>
+        {isMobile && <div style={{ width: 40, height: 4, borderRadius: 999, background: theme.dash, margin: "0 auto 12px" }} />}
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 16 }}>
+          <div style={{ fontSize: 19, fontWeight: 800, color: theme.ink }}>Log scouting</div>
+          <button onClick={onClose} aria-label="Close" style={{ background: theme.fill, border: "none", width: 34, height: 34, borderRadius: 10, color: theme.ink2, fontSize: 20, lineHeight: 1, cursor: "pointer" }}>×</button>
+        </div>
+
+        <div style={{ marginBottom: 16 }}>
+          {label("Field")}
+          {field ? (
+            <div style={{ display: "flex", alignItems: "center", gap: 10, background: theme.card, border: `1.5px solid ${theme.green}`, borderRadius: 12, padding: "11px 13px" }}>
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ fontSize: 15, fontWeight: 700, color: theme.ink }}>{field.name}</div>
+                <div style={{ fontSize: 12.5, color: theme.mut }}>{(parseFloat(field.acres) || 0).toFixed(1)} ac{field.crop ? ` · ${field.crop}` : ""}</div>
+              </div>
+              <button onClick={() => { setFieldId(null); setFieldQ(""); }} style={{ background: theme.fill, border: "none", borderRadius: 9, padding: "7px 12px", color: theme.ink2, fontSize: 13, fontWeight: 700, cursor: "pointer", fontFamily: "inherit" }}>Change</button>
+            </div>
+          ) : (
+            <>
+              <input value={fieldQ} onChange={e => setFieldQ(e.target.value)} placeholder="Search fields…" style={{ ...inp, fontSize: 16 }} />
+              {fieldMatches.length > 0 && (
+                <div style={{ marginTop: 6, background: theme.card, borderRadius: 12, border: `1px solid ${theme.line}`, overflow: "hidden" }}>
+                  {fieldMatches.map(f => (
+                    <div key={f.id} onClick={() => setFieldId(f.id)} style={{ padding: "12px 13px", borderBottom: `1px solid ${theme.divider}`, cursor: "pointer", display: "flex", justifyContent: "space-between", gap: 10 }}>
+                      <span style={{ fontSize: 15, fontWeight: 600, color: theme.ink }}>{f.name}</span>
+                      <span style={{ fontSize: 13, color: theme.mut, whiteSpace: "nowrap" }}>{(parseFloat(f.acres) || 0).toFixed(1)} ac</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+              {q && fieldMatches.length === 0 && <div style={{ fontSize: 13, color: theme.mut, marginTop: 6 }}>No field matches “{fieldQ.trim()}”.</div>}
+            </>
+          )}
+        </div>
+
+        <div style={{ marginBottom: 16 }}>
+          {label("Pest / weed / disease")}
+          {pests.length ? (
+            <select value={pest} onChange={e => setPest(e.target.value)} style={{ ...sel, fontSize: 16, fontFamily: "inherit" }}>
+              <option value="">Choose from the pest library…</option>
+              {pests.map(p => <option key={p.id} value={p.name}>{p.name}</option>)}
+            </select>
+          ) : (
+            <div style={{ fontSize: 13, color: theme.ink2, background: theme.fill, borderRadius: 10, padding: "10px 12px" }}>
+              The pest library is empty. An owner adds pests under Library → Chems.
+            </div>
+          )}
+        </div>
+
+        <div style={{ marginBottom: 16 }}>
+          {label("Pressure")}
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+            {PRESSURES.map(p => {
+              const on = pressure === p.key;
+              return (
+                <button key={p.key} type="button" onClick={() => setPressure(p.key)} style={{
+                  padding: "12px 8px", borderRadius: 12, cursor: "pointer", fontFamily: "inherit", fontSize: 14.5, fontWeight: 700,
+                  border: `2px solid ${on ? theme.green : "transparent"}`, background: on ? theme.tintGreen : theme.card, color: on ? theme.onGreen : theme.ink2,
+                }}>{p.label}</button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div style={{ marginBottom: 18 }}>
+          {label("Note")}
+          <textarea value={notes} onChange={e => setNotes(e.target.value)} rows={3} placeholder="Optional — where in the field, counts, stage…"
+            style={{ ...inp, fontSize: 16, resize: "vertical", lineHeight: 1.4 }} />
+        </div>
+
+        <div style={{ display: "flex", gap: 9 }}>
+          <button onClick={onClose} style={{ flex: 1, padding: 14, borderRadius: 13, border: `1.5px solid ${theme.inputLine}`, background: theme.card, color: theme.ink2, fontSize: 15, fontWeight: 700, cursor: "pointer", fontFamily: "inherit" }}>Cancel</button>
+          <button onClick={save} disabled={!ready} style={{
+            flex: 1, padding: 14, borderRadius: 13, border: "none", fontSize: 15, fontWeight: 700, fontFamily: "inherit",
+            cursor: ready ? "pointer" : "default", background: ready ? theme.header : theme.fill, color: ready ? "#fff" : theme.mut,
+          }}>{saving ? "Saving…" : "Save"}</button>
+        </div>
+      </div>
+    </div>
+  );
+}
