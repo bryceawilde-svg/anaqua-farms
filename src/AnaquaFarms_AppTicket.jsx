@@ -2076,10 +2076,6 @@ export default function App() {
   const [fieldCropFilter, setFieldCropFilter] = useState("");
   const [showDrop,    setShowDrop]    = useState(false);
   const [fieldMapView, setFieldMapView] = useState(false);
-  // Off season the library's crop tags no longer match what is in the ground, so the
-  // field picker can show every field instead of only those tagged with the ticket's crop.
-  const [showAllFields, setShowAllFields] = useState(() => localStorage.getItem("fieldsShowAll") === "1");
-  const toggleShowAllFields = (on) => { setShowAllFields(on); localStorage.setItem("fieldsShowAll", on ? "1" : "0"); };
   const [chemSearch,  setChemSearch]  = useState({});   // keyed by chemRow.id
   const [showChemDrop,setShowChemDrop]= useState({});   // keyed by chemRow.id
   const [manualTank,     setManualTank]     = useState(false);
@@ -2617,7 +2613,12 @@ export default function App() {
 
   const addField    = (field) => {
     if (form.selectedFields.find(f => f.id === field.id)) return;
-    set("selectedFields", [...form.selectedFields, field]);
+    // Picking a field before a crop fills the crop in from the field's library tag.
+    setForm(f => ({
+      ...f,
+      selectedFields: [...f.selectedFields, field],
+      ...(!f.crop && field.crop ? { crop: field.crop } : {}),
+    }));
     setFieldSearch("");
   };
   const removeField = (id) => set("selectedFields", form.selectedFields.filter(f => f.id !== id));
@@ -3670,11 +3671,12 @@ export default function App() {
     setEditingChemId(null);
   };
 
+  // Every field is offered whatever the ticket's crop (off season the library tags no
+  // longer match what is in the ground); fields tagged with the ticket's crop come first.
   const filteredFields = fieldLibrary.filter(f =>
     f.name.toLowerCase().includes(fieldSearch.toLowerCase()) &&
-    !form.selectedFields.find(s => s.id === f.id) &&
-    (showAllFields || !form.crop || !f.crop || f.crop === form.crop)
-  );
+    !form.selectedFields.find(s => s.id === f.id)
+  ).sort((a, b) => form.crop ? (b.crop === form.crop) - (a.crop === form.crop) : 0);
 
   // ── Render ─────────────────────────────────────────────────────────────────────
   // Entry screens (loading, sign in, create org). Phones: a green hero with the form
@@ -4606,23 +4608,6 @@ export default function App() {
                   </div>
                 </div>
 
-                {form.crop && (
-                  <div style={{ display:"flex", background: theme.fill, borderRadius:10, padding:3, gap:2, marginBottom:8, width:"fit-content" }}>
-                    {[[false, `${form.crop} fields`], [true, "All fields"]].map(([all, label]) => {
-                      const on = showAllFields === all;
-                      return (
-                        <button key={label} type="button" onClick={() => toggleShowAllFields(all)}
-                          style={{
-                            padding: isMobile ? "7px 14px" : "5px 13px", fontSize:12.5, fontWeight:700, cursor:"pointer", border:"none", borderRadius:8, fontFamily:"inherit",
-                            background: on ? theme.card : "transparent", color: on ? theme.ink : theme.mut,
-                            boxShadow: on ? "0 1px 4px rgba(0,0,0,0.15)" : "none",
-                          }}
-                        >{label}</button>
-                      );
-                    })}
-                  </div>
-                )}
-
                 {/* In list mode, chips go above the input; in map mode they go below the map so the map doesn't jump */}
                 {!fieldMapView && form.selectedFields.length > 0 && !fieldReorderMode && (
                   <div style={{ display:"flex", flexWrap:"wrap", gap:2, marginBottom:6 }}>
@@ -4673,7 +4658,7 @@ export default function App() {
                       selectedFields={form.selectedFields}
                       onAdd={addField}
                       onRemove={removeField}
-                      cropFilter={showAllFields ? "" : form.crop}
+                      cropFilter={form.crop}
                     />
                     {form.selectedFields.length > 0 && (
                       <div style={{ display:"flex", flexWrap:"wrap", gap:2, marginTop:6 }}>
@@ -4729,7 +4714,7 @@ export default function App() {
                             onMouseEnter={e => e.currentTarget.style.background = theme.fill}
                             onMouseLeave={e => e.currentTarget.style.background="transparent"}
                           >
-                            <span>{f.name}{showAllFields && f.crop && <span style={{ color: theme.mut, fontSize:12, marginLeft:6 }}>{f.crop}</span>}</span>
+                            <span>{f.name}{f.crop && <span style={{ color: f.crop === form.crop ? theme.onGreen : theme.mut, fontSize:12, fontWeight: f.crop === form.crop ? 700 : 400, marginLeft:6 }}>{f.crop}</span>}</span>
                             <span style={{ color: theme.onGreen, fontWeight:700, fontSize:12, fontFamily:"'Space Grotesk',monospace" }}>{fmtAcresShort(f.acres, isMetric)}</span>
                           </div>
                         ))}
