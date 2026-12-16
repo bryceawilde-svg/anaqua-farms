@@ -22,6 +22,7 @@ import JSZip from "jszip";
 import * as shapefile from "shapefile";
 import { QRCodeSVG } from "qrcode.react";
 import { buildTheme, ACCENTS, DEFAULT_THEME } from "./utils/theme";
+import Landing from "./Landing";
 
 // ── Constants ──────────────────────────────────────────────────────────────────
 // Full reference crop list — used as the org crop library default.
@@ -59,6 +60,10 @@ const WIND_DIRS  = ["N","NE","E","SE","S","SW","W","NW"];
 // URL: "type=recovery" means open Set new password; an error means the link is spent.
 const RESET_HASH = typeof window !== "undefined" ? new URLSearchParams(window.location.hash.slice(1)) : new URLSearchParams();
 const RESET_LINK_OPENED = RESET_HASH.get("type") === "recovery";
+// Set once someone signs in on this device, so a returning user's next visit opens
+// on the sign-in form instead of the marketing page.
+const RETURNING_KEY     = "boomlog:returning";
+const markReturning     = () => { try { localStorage.setItem(RETURNING_KEY, "1"); } catch { /* storage blocked */ } };
 const RESET_LINK_ERROR  = RESET_HASH.get("error_code") === "otp_expired"
   ? "That reset link has expired or was already used. Request a new one below."
   : (RESET_HASH.get("error_description") || "").replace(/\+/g, " ");
@@ -1883,7 +1888,19 @@ export default function App() {
   // ── Auth state
   const [session,      setSession]      = useState(null);
   const [authLoading,  setAuthLoading]  = useState(true);
-  const [authView,     setAuthView]     = useState(RESET_LINK_ERROR ? "forgot" : "login");
+  // First-time visitors see the marketing page; anyone who has signed in on this
+  // device before, or followed a link to /?signin, goes straight to the form.
+  // /?welcome always opens the page, and the sign-in form links back to it.
+  const [authView,     setAuthView]     = useState(() => {
+    if (RESET_LINK_ERROR) return "forgot";
+    try {
+      const q = new URLSearchParams(window.location.search);
+      if (q.has("welcome")) return "landing";
+      if (q.has("signin")) return "login";
+      if (localStorage.getItem(RETURNING_KEY)) return "login";
+    } catch { /* storage blocked: show the page */ }
+    return "landing";
+  });
   const [authEmail,    setAuthEmail]    = useState("");
   const [authPassword, setAuthPassword] = useState("");
   const [authError,    setAuthError]    = useState(RESET_LINK_ERROR);
@@ -2168,10 +2185,12 @@ export default function App() {
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
       setSession(session);
+      if (session) markReturning();
       setAuthLoading(false);
     });
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
       setSession(session);
+      if (session) markReturning();
       if (event === "PASSWORD_RECOVERY") setPwRecovery(true);
       if (!session) setPwRecovery(false);
       if (!session) { setCurrentOrg(null); setUserRole(null); setOrgMembers([]); setShowOrgCreate(false); }
@@ -3833,6 +3852,11 @@ export default function App() {
     </div>
   );
 
+  if (!session && authView === "landing") return (
+    <Landing theme={theme} isMobile={isMobile}
+      onStart={(v) => { setAuthView(v); setAuthError(""); window.scrollTo(0, 0); }} />
+  );
+
   if (!session && authView === "forgot") return (
     <div style={entryPage}>
       {isMobile ? entryHero("Reset password", "We'll email you a link to set a new one.") : entryBrand}
@@ -3919,6 +3943,10 @@ export default function App() {
         <div style={{ fontSize: isMobile ? 11 : 11.5, color: theme.mut, textAlign:"center", marginTop:14, lineHeight:1.6 }}>
           Your records are isolated from other users.
         </div>
+        <button onClick={() => { setAuthView("landing"); setAuthError(""); window.scrollTo(0, 0); }}
+          style={{ display:"block", margin:"10px auto 0", background:"none", border:"none", color: theme.onGreen, fontSize:13, fontWeight:700, fontFamily:"inherit", cursor:"pointer", padding:6 }}>
+          New to BoomLog? See what it does →
+        </button>
       </div>
       </div>
     </div>
