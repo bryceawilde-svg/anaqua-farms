@@ -2623,16 +2623,22 @@ export default function App() {
     : field.crop === site);
   const SEASON_LABEL = { pre_season: "pre-season", post_harvest: "post-harvest" };
 
+  // The ticket's crop/site comes from its fields: each field's library crop, or Fallow
+  // when that crop is out of season. Several sites are listed together ("Cotton, Fallow").
+  // A saved ticket being edited keeps the crop it was sprayed under, so changing the
+  // season later doesn't rewrite old records.
+  const siteFieldKey = form.selectedFields.map(sf => sf.id).join(",");
+  const derivedSite = [...new Set(form.selectedFields
+    .map(sf => siteForField(fieldLibrary.find(fl => fl.id === sf.id) || sf))
+    .filter(Boolean))].sort().join(", ");
+  useEffect(() => {
+    if (editingId && form.crop) return;
+    if (form.crop !== derivedSite) setForm(f => ({ ...f, crop: derivedSite }));
+  }, [siteFieldKey, derivedSite, editingId]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const addField    = (field) => {
     if (form.selectedFields.find(f => f.id === field.id)) return;
-    // Picking a field before a crop fills the crop in from the field's library tag,
-    // or Fallow when that crop is out of season.
-    const site = siteForField(field);
-    setForm(f => ({
-      ...f,
-      selectedFields: [...f.selectedFields, field],
-      ...(!f.crop && site ? { crop: site } : {}),
-    }));
+    setForm(f => ({ ...f, selectedFields: [...f.selectedFields, field] }));
     setFieldSearch("");
   };
   const removeField = (id) => set("selectedFields", form.selectedFields.filter(f => f.id !== id));
@@ -2778,7 +2784,7 @@ export default function App() {
     setIsSaving(true);
     const missing = [
       !form.selectedFields.length               && "Fields",
-      !form.crop                                && "Crop",
+      form.selectedFields.length && !form.crop  && "Crop / site (set a crop on these fields in Library)",
       !(Array.isArray(form.targetPest) ? form.targetPest.length : form.targetPest) && "Target pest/weed/disease",
       !form.windSpeed                           && "Wind speed",
       !form.equipmentType                       && "Equipment",
@@ -3701,11 +3707,9 @@ export default function App() {
   const searchedCropFields = searchedCrop ? filteredFields.filter(f => f.crop === searchedCrop) : [];
   const addFields = (fields) => {
     if (!fields.length) return;
-    const site = siteForField(fields[0]);
     setForm(f => ({
       ...f,
       selectedFields: [...f.selectedFields, ...fields.filter(x => !f.selectedFields.find(s => s.id === x.id))],
-      ...(!f.crop && site ? { crop: site } : {}),
     }));
     setFieldSearch("");
   };
@@ -4420,29 +4424,6 @@ export default function App() {
               </>); })()}
             </div>
 
-            {/* Crop / Site — its own card */}
-            <div style={{...cardT, padding: isMobile ? "10px 10px" : "18px 20px"}}>
-              <div style={isMobile ? { fontSize:14, fontWeight:800, color:theme.ink, marginBottom:10 } : sectionTitleT}>Crop / Site</div>
-              <div style={{ marginBottom:0 }}>
-                {/* Mobile: equal-width grid, so a crop that wraps onto its own row doesn't stretch across the card */}
-                <div style={isMobile
-                  ? { display:"grid", gridTemplateColumns:"repeat(auto-fill, minmax(96px, 1fr))", gap:6 }
-                  : { display:"flex", gap:8, flexWrap:"wrap" }}>
-                  {[...new Set([...orgCrops, ...fieldLibrary.map(f=>f.crop).filter(Boolean)])].filter(Boolean).sort().map(crop => (
-                    <button key={crop} type="button"
-                      onClick={() => set("crop", crop)}
-                      style={{
-                        flex: isMobile ? "1 1 auto" : "0 0 auto", padding: isMobile ? "10px 8px" : "8px 16px", border:"1.5px solid",
-                        borderRadius:6, cursor:"pointer", fontSize: isMobile ? 14 : 13.5, fontWeight:700,
-                        fontFamily:"inherit", transition:"all 0.12s",
-                        ...pillBtn(form.crop===crop),
-                      }}
-                    >{crop}</button>
-                  ))}
-                </div>
-              </div>
-            </div>
-
             {/* Target Pest / Weed / Disease — its own card */}
             <div style={{...cardT, padding: isMobile ? "10px 10px" : "18px 20px"}}>
               <div style={isMobile ? { fontSize:14, fontWeight:800, color:theme.ink, marginBottom:2 } : sectionTitleT}>Target Pest / Weed / Disease</div>
@@ -4640,6 +4621,12 @@ export default function App() {
                   </div>
                 </div>
 
+                {form.selectedFields.length > 0 && (
+                  <div style={{ fontSize:12.5, color: theme.mut, marginBottom:8 }}>
+                    Crop / site: <span style={{ fontWeight:700, color: form.crop ? theme.onGreen : theme.amber }}>{form.crop || "not set — give these fields a crop in Library"}</span>
+                  </div>
+                )}
+
                 {/* In list mode, chips go above the input; in map mode they go below the map so the map doesn't jump */}
                 {!fieldMapView && form.selectedFields.length > 0 && !fieldReorderMode && (
                   <div style={{ display:"flex", flexWrap:"wrap", gap:2, marginBottom:6 }}>
@@ -4690,7 +4677,7 @@ export default function App() {
                       selectedFields={form.selectedFields}
                       onAdd={addField}
                       onRemove={removeField}
-                      cropFilter={form.crop}
+                      cropFilter={form.crop.includes(",") ? "" : form.crop}
                       offSeasonCrops={offSeasonCrops}
                     />
                     {form.selectedFields.length > 0 && (
