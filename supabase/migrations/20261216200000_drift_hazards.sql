@@ -55,7 +55,7 @@ USING (
 
 -- Stamp who added it and when; the browser can't set those itself.
 CREATE OR REPLACE FUNCTION public.drift_hazards_stamp_insert()
-RETURNS trigger LANGUAGE plpgsql AS $$
+RETURNS trigger LANGUAGE plpgsql SET search_path = '' AS $$
 BEGIN
   IF current_user IN ('anon', 'authenticated') THEN
     NEW.user_id    := auth.uid();
