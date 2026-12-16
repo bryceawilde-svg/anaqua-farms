@@ -2075,6 +2075,8 @@ export default function App() {
   const [fieldSearch,     setFieldSearch]     = useState("");
   const [fieldCropFilter, setFieldCropFilter] = useState("");
   const [showDrop,    setShowDrop]    = useState(false);
+  // Crop chip above the field picker: narrows the list and map to one library crop.
+  const [pickCrop,    setPickCrop]    = useState("");
   const [fieldMapView, setFieldMapView] = useState(false);
   const [chemSearch,  setChemSearch]  = useState({});   // keyed by chemRow.id
   const [showChemDrop,setShowChemDrop]= useState({});   // keyed by chemRow.id
@@ -2636,10 +2638,18 @@ export default function App() {
     if (form.crop !== derivedSite) setForm(f => ({ ...f, crop: derivedSite }));
   }, [siteFieldKey, derivedSite, editingId]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const libraryCrops = [...new Set(fieldLibrary.map(f => f.crop).filter(Boolean))].sort();
+  const fieldCropFromSearch = (q) => {
+    const t = (q || "").trim().toLowerCase();
+    return t ? (libraryCrops.find(c => c.toLowerCase().startsWith(t)) || null) : null;
+  };
+
   const addField    = (field) => {
     if (form.selectedFields.find(f => f.id === field.id)) return;
     setForm(f => ({ ...f, selectedFields: [...f.selectedFields, field] }));
-    setFieldSearch("");
+    // Keep a crop search (or chip) in place so several fields can be tapped in a row;
+    // a search for a field's own name is cleared once that field is added.
+    if (!fieldCropFromSearch(fieldSearch)) setFieldSearch("");
   };
   const removeField = (id) => set("selectedFields", form.selectedFields.filter(f => f.id !== id));
 
@@ -3698,12 +3708,11 @@ export default function App() {
   const fieldQuery = fieldSearch.trim().toLowerCase();
   const filteredFields = fieldLibrary.filter(f =>
     (f.name.toLowerCase().includes(fieldQuery) || (f.crop || "").toLowerCase().includes(fieldQuery)) &&
+    (!pickCrop || f.crop === pickCrop) &&
     !form.selectedFields.find(s => s.id === f.id)
   ).sort((a, b) => fieldMatchesSite(b, form.crop) - fieldMatchesSite(a, form.crop));
-  // When the search names a crop, offer to add all of its fields at once.
-  const searchedCrop = fieldQuery
-    ? [...new Set(fieldLibrary.map(f => f.crop).filter(Boolean))].find(c => c.toLowerCase().startsWith(fieldQuery))
-    : null;
+  // When a chip is on or the search names a crop, offer to add all of its fields at once.
+  const searchedCrop = pickCrop || fieldCropFromSearch(fieldSearch);
   const searchedCropFields = searchedCrop ? filteredFields.filter(f => f.crop === searchedCrop) : [];
   const addFields = (fields) => {
     if (!fields.length) return;
@@ -4621,6 +4630,27 @@ export default function App() {
                   </div>
                 </div>
 
+                {libraryCrops.length > 0 && (
+                  <div style={{ display:"flex", gap:6, overflowX:"auto", paddingBottom:2, marginBottom:8, WebkitOverflowScrolling:"touch",
+                    position:"relative", zIndex: showDrop ? 100 : "auto" }}>
+                    {["", ...libraryCrops].map(c => {
+                      const on = pickCrop === c;
+                      const left = fieldLibrary.filter(f => (!c || f.crop === c) && !form.selectedFields.find(s => s.id === f.id)).length;
+                      return (
+                        <button key={c || "__all"} type="button"
+                          onClick={() => { setPickCrop(on && c ? "" : c); setFieldSearch(""); if (!fieldMapView) setShowDrop(true); }}
+                          style={{ flex:"0 0 auto", padding: isMobile ? "8px 12px" : "6px 12px", borderRadius:999, border:"1.5px solid", fontSize:12.5, fontWeight:700, cursor:"pointer", fontFamily:"inherit", whiteSpace:"nowrap",
+                            ...pillBtn(on) }}
+                        >
+                          {c || "All"}
+                          {c && isOffSeason(c) && <span style={{ fontWeight:500, opacity:0.75 }}> · {SEASON_LABEL[cropSeasons[c]] || "off"}</span>}
+                          <span style={{ fontWeight:500, opacity:0.7, marginLeft:5 }}>{left}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
                 {form.selectedFields.length > 0 && (
                   <div style={{ fontSize:12.5, color: theme.mut, marginBottom:8 }}>
                     Crop / site: <span style={{ fontWeight:700, color: form.crop ? theme.onGreen : theme.amber }}>{form.crop || "not set — give these fields a crop in Library"}</span>
@@ -4677,7 +4707,7 @@ export default function App() {
                       selectedFields={form.selectedFields}
                       onAdd={addField}
                       onRemove={removeField}
-                      cropFilter={form.crop.includes(",") ? "" : form.crop}
+                      cropFilter={pickCrop || (form.crop.includes(",") ? "" : form.crop)}
                       offSeasonCrops={offSeasonCrops}
                     />
                     {form.selectedFields.length > 0 && (
@@ -4712,7 +4742,7 @@ export default function App() {
                         value={fieldSearch}
                         onChange={e => { setFieldSearch(e.target.value); setShowDrop(true); }}
                         onFocus={() => setShowDrop(true)}
-                        placeholder={form.selectedFields.length ? "Add more fields, or type a crop…" : "Search fields or type a crop…"}
+                        placeholder={pickCrop ? `Search ${pickCrop} fields…` : form.selectedFields.length ? "Add more fields…" : "Search or select fields…"}
                         style={{ border:"none", background:"transparent", outline:"none", fontSize: isMobile ? 16 : 14, flex:1, minWidth:140, WebkitAppearance:"none", color: theme.ink, fontFamily:"inherit" }}
                       />
                     </div>
