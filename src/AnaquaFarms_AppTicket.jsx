@@ -2033,10 +2033,31 @@ export default function App() {
     </div>
   );
   const proLock = (node, noStrip = false) => isPro ? node : (
-    <div style={{ marginBottom:10 }}>
+    <div style={{ breakInside:"avoid" }}>
       {!noStrip && proStrip}
       <div inert aria-disabled="true" style={{ opacity:0.45, pointerEvents:"none", userSelect:"none" }}>{node}</div>
     </div>
+  );
+  // Account page: grouped sections under small labels, one card style throughout.
+  const acctCardT = {
+    ...cardT, padding: isMobile ? "16px" : "18px 20px", marginBottom: isMobile ? 12 : 16,
+    border:`1px solid ${theme.line}`,
+    boxShadow: darkMode ? "none" : "0 1px 2px rgba(20,40,26,0.06), 0 4px 14px -8px rgba(20,40,26,0.14)",
+  };
+  const acctLabelT = { fontSize:11.5, fontWeight:800, letterSpacing:"0.08em", textTransform:"uppercase",
+    color: theme.mut, margin: isMobile ? "22px 6px 8px" : "28px 4px 10px" };
+  const acctColsT = isMobile ? undefined : { columnCount: isNarrowDesk ? 1 : 2, columnGap:16 };
+  // A tappable settings row (phone): label on the left, chevron on the right.
+  const acctRow = (label, onClick, { danger = false, open = false } = {}) => (
+    <button onClick={onClick} style={{
+      width:"100%", display:"flex", alignItems:"center", justifyContent:"space-between", gap:10,
+      background:"none", border:"none", borderTop:`1px solid ${theme.line}`, padding:"14px 16px",
+      fontSize:15, fontWeight:600, fontFamily:"inherit", textAlign:"left", cursor:"pointer",
+      color: danger ? theme.red : theme.ink,
+    }}>
+      <span>{label}</span>
+      {!danger && <span aria-hidden="true" style={{ color: theme.mut, fontSize:18, lineHeight:1, transform: open ? "rotate(90deg)" : "none", transition:"transform 0.15s" }}>›</span>}
+    </button>
   );
   // Mobile status badge (import review: auto / suggested / new / add / replace …).
   const badgeT = (bg, fg) => ({ background:bg, color:fg, borderRadius:6, padding:"2px 8px", fontSize:11, fontWeight:700, whiteSpace:"nowrap" });
@@ -2180,10 +2201,23 @@ export default function App() {
     if (!isMobile || !el) return;
     const measure = () => setHeaderH(el.offsetHeight);
     measure();
-    if (typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(measure);
-    ro.observe(el);
-    return () => ro.disconnect();
+    // iOS home-screen app: env(safe-area-inset-top) can resolve after the first
+    // layout, which grows the header's padding but not its content box. Watch the
+    // border box and re-measure on resize/rotation, or the page top (Sign out on
+    // Account) sits under the header until you overscroll.
+    window.addEventListener("resize", measure);
+    window.addEventListener("orientationchange", measure);
+    const late = setTimeout(measure, 400);
+    let ro;
+    if (typeof ResizeObserver !== "undefined") {
+      ro = new ResizeObserver(measure);
+      try { ro.observe(el, { box: "border-box" }); } catch { ro.observe(el); }
+    }
+    return () => {
+      ro?.disconnect(); clearTimeout(late);
+      window.removeEventListener("resize", measure);
+      window.removeEventListener("orientationchange", measure);
+    };
   }, [view, libTab, isMobile, cabDetailOpen]);
 
   // Mobile: start each tab (and Library sub-tab) at the top. Otherwise the previous
@@ -8305,31 +8339,39 @@ export default function App() {
         {/* ══ TEAM MANAGER ══════════════════════════════════════════════════════ */}
         {view === "team" && (
           <div>
-            {/* Org name header */}
-            <div style={{ ...cardT, padding: isMobile ? "10px 12px" : "20px 22px", marginBottom: isMobile ? 10 : 18, display:"flex", alignItems:"center", justifyContent:"space-between", flexWrap:"wrap", gap: isMobile ? 8 : 16 }}>
-              <div style={{ display:"flex", alignItems:"center", gap:16, minWidth:0 }}>
-                {!isMobile && (
-                  <div style={{ width:58, height:58, borderRadius:16, background: theme.side, color:"#fff", display:"flex", alignItems:"center", justifyContent:"center", fontSize:20, fontWeight:800, flexShrink:0 }}>{userInitials}</div>
-                )}
-                <div style={{ minWidth:0 }}>
-                  {isMobile ? (
-                    <div style={{ ...sectionTitleT, marginBottom:2 }}>👥 {currentOrg?.name}</div>
-                  ) : (
-                    <div style={{ display:"flex", alignItems:"center", gap:10, marginBottom:3 }}>
-                      <span style={{ fontSize:19, fontWeight:800, color: theme.ink }}>{currentOrg?.name}</span>
-                      <span style={{ background: theme.side, color:"#fff", borderRadius:7, padding:"3px 9px", fontSize:11, fontWeight:800 }}>{roleLabel}</span>
-                    </div>
-                  )}
-                  <div style={{ fontSize: isMobile ? 12 : 13, color: theme.mut }}>
-                    {session?.user?.email}{isMobile ? ` · ${roleLabel}` : ""}
+            {/* Profile — the farm, who is signed in, and the sign-in actions, all on
+                the first screen so Sign out never needs hunting for. */}
+            <div style={{ ...acctCardT, padding:0, overflow:"hidden" }}>
+              <div style={{ display:"flex", alignItems:"center", gap: isMobile ? 13 : 16, padding: isMobile ? "16px" : "20px 22px" }}>
+                <div style={{ width: isMobile ? 48 : 58, height: isMobile ? 48 : 58, borderRadius: isMobile ? 14 : 16, background: theme.green, color:"#fff",
+                  display:"flex", alignItems:"center", justifyContent:"center", fontSize: isMobile ? 17 : 20, fontWeight:800, flexShrink:0 }}>{userInitials}</div>
+                <div style={{ flex:1, minWidth:0 }}>
+                  <div style={{ display:"flex", alignItems:"center", gap:8, flexWrap:"wrap", marginBottom:3 }}>
+                    <span style={{ fontSize: isMobile ? 17 : 19, fontWeight:800, color: theme.ink, letterSpacing:"-0.01em" }}>{currentOrg?.name}</span>
+                    <span style={{ borderRadius:7, padding:"2px 8px", fontSize:11, fontWeight:800,
+                      background: isPro ? theme.tintGreen : theme.fill, color: isPro ? theme.onGreen : theme.mut }}>
+                      {isPaidPro ? "Pro" : trialLeft > 0 ? `Pro trial · ${trialLeft}d left` : "Free"}
+                    </span>
+                  </div>
+                  <div style={{ fontSize:13, color: theme.mut, overflow:"hidden", textOverflow:"ellipsis", whiteSpace:"nowrap" }}>
+                    {session?.user?.email} · {roleLabel}
                   </div>
                 </div>
+                {!isMobile && !editingOrgName && (
+                  <div style={{ display:"flex", gap:8, flexShrink:0 }}>
+                    {isOwner && (
+                      <button onClick={() => { setOrgNameDraft(currentOrg?.name || ""); setEditingOrgName(true); }} style={softBtnT}>Rename</button>
+                    )}
+                    <button onClick={() => { setPwChangeOpen(o => !o); setAuthError(""); }} style={softBtnT}>Change password</button>
+                    <button onClick={() => supabase.auth.signOut()} style={{ ...softBtnT, color: theme.red }}>Sign out</button>
+                  </div>
+                )}
               </div>
-              <div style={{ display:"flex", gap:8, alignItems:"center", ...(isMobile && editingOrgName ? { width:"100%" } : {}) }}>
-              {isOwner && (editingOrgName ? (
-                <div style={{ display:"flex", gap:6, alignItems:"center", ...(isMobile ? { width:"100%" } : {}) }}>
-                  <input value={orgNameDraft} onChange={e => setOrgNameDraft(e.target.value)}
-                    style={isMobile ? { ...inp, flex:1, minWidth:0, padding:"8px 10px" } : { ...inp, fontSize:13, padding:"7px 10px", width:220 }} />
+
+              {isOwner && editingOrgName && (
+                <div style={{ display:"flex", gap:8, alignItems:"center", padding: isMobile ? "0 16px 16px" : "0 22px 18px" }}>
+                  <input value={orgNameDraft} onChange={e => setOrgNameDraft(e.target.value)} aria-label="Farm name" autoFocus
+                    style={{ ...inp, flex:1, minWidth:0, fontSize: isMobile ? 16 : 13, padding:"8px 10px" }} />
                   <button onClick={async () => {
                     if (!orgNameDraft.trim()) return;
                     const { error } = await supabase.from("organizations").update({ name: orgNameDraft.trim() }).eq("id", currentOrg.id);
@@ -8338,36 +8380,19 @@ export default function App() {
                   }} style={addBtnT(!!orgNameDraft.trim())}>Save</button>
                   <button onClick={() => setEditingOrgName(false)} style={{ ...softBtnT, minHeight:42 }}>Cancel</button>
                 </div>
-              ) : (
-                <button onClick={() => { setOrgNameDraft(currentOrg?.name || ""); setEditingOrgName(true); }}
-                  style={softBtnT}>
-                  Rename
-                </button>
-              ))}
-              {!isMobile && !editingOrgName && (
-                <button onClick={() => { setPwChangeOpen(o => !o); setAuthError(""); }} style={softBtnT}>Change password</button>
               )}
-              {!isMobile && !editingOrgName && (
-                <button onClick={() => supabase.auth.signOut()} style={{ ...softBtnT, color: theme.red }}>Sign out</button>
-              )}
-              </div>
-            </div>
 
-            {isMobile && (
-              <button onClick={() => supabase.auth.signOut()} style={{
-                width:"100%", background: theme.card, border:`1.5px solid ${theme.inputLine}`, borderRadius:14,
-                padding:14, fontSize:14, fontWeight:700, color: theme.red, cursor:"pointer", marginBottom:10,
-              }}>Sign out</button>
-            )}
-            {isMobile && !pwChangeOpen && (
-              <button onClick={() => { setPwChangeOpen(true); setAuthError(""); }} style={{
-                width:"100%", background: theme.card, border:`1.5px solid ${theme.inputLine}`, borderRadius:14,
-                padding:14, fontSize:14, fontWeight:700, color: theme.ink, cursor:"pointer", marginBottom:10,
-              }}>Change password</button>
-            )}
-            {pwChangeOpen && (
-              <div style={{ ...cardT, padding: isMobile ? "12px" : "14px 18px", marginBottom:10 }}>
-                <div style={{ ...sectionTitleT, marginBottom:8 }}>Change password</div>
+              {isMobile && (
+                <div>
+                  {isOwner && !editingOrgName && acctRow("Rename farm", () => { setOrgNameDraft(currentOrg?.name || ""); setEditingOrgName(true); })}
+                  {acctRow("Change password", () => { setPwChangeOpen(o => !o); setAuthError(""); }, { open: pwChangeOpen })}
+                  {acctRow("Sign out", () => supabase.auth.signOut(), { danger: true })}
+                </div>
+              )}
+
+              {pwChangeOpen && (
+                <div style={{ borderTop:`1px solid ${theme.line}`, padding: isMobile ? "14px 16px 16px" : "16px 22px 18px" }}>
+                  {!isMobile && <div style={{ ...sectionTitleT, marginBottom:8 }}>Change password</div>}
                 <div style={{ display:"flex", flexDirection: isMobile ? "column" : "row", gap:8 }}>
                   <input type="password" placeholder="New password" autoComplete="new-password" value={newPassword}
                     onChange={e => { setNewPassword(e.target.value); setAuthError(""); }} style={{ ...inp, flex:1, minWidth:0 }} />
@@ -8383,65 +8408,431 @@ export default function App() {
                   <button onClick={() => { setPwChangeOpen(false); setNewPassword(""); setNewPassword2(""); setAuthError(""); }}
                     style={softBtnT}>Cancel</button>
                 </div>
-              </div>
-            )}
+                </div>
+              )}
+            </div>
 
-            <div style={isMobile ? undefined : { columnCount: isNarrowDesk ? 1 : 2, columnGap:18 }}>
-
-            {/* Setup guide — the way back in once the wizard is finished or the
-                checklist dismissed, so neither is a one-way door. */}
+            <div style={acctLabelT}>Farm</div>
+            <div style={acctColsT}>
+            {/* Org plan */}
             {isOwner && (
-              <div style={{ ...cardT, padding: isMobile ? "10px 12px" : "14px 18px", marginBottom:10 }}>
-                <div style={{ ...sectionTitleT, marginBottom:6 }}>Setup Guide</div>
-                <div style={{ ...noteT, marginBottom:10 }}>
-                  Run through the farm basics again, or bring back the Get Started checklist on your Tickets screen.
-                </div>
-                <div style={{ display:"flex", gap:8, flexWrap:"wrap" }}>
-                  <button onClick={() => setWizardOpen(true)} style={softBtnT}>Run setup guide</button>
-                  {orgFeatures.setupHidden && !setupComplete && (
-                    <button onClick={() => markSetupDone({ setupHidden: false })} style={softBtnT}>
-                      Show the checklist
-                    </button>
-                  )}
-                </div>
-                {!setupComplete && (
-                  <div style={{ ...noteT, marginTop:9 }}>
-                    {setupSteps.filter(s => !s.done).length} of {setupSteps.length} steps still to do.
+              <div style={{ ...acctCardT, display:"flex", alignItems:"center", justifyContent:"space-between", flexWrap:"wrap", gap:8 }}>
+                <div>
+                  <div style={{ ...sectionTitleT, marginBottom:2 }}>Organization Plan</div>
+                  <div style={{ fontSize: isMobile ? 12 : 11, color: theme.mut }}>
+                    {isPaidPro ? "⭐ Pro — all members have Pro access"
+                      : trialLeft > 0 ? `⭐ Pro trial — ${trialLeft} day${trialLeft === 1 ? "" : "s"} left. AI tools are capped at 25 requests a day during the trial. After it ends, Pro features lock and every record stays.`
+                      : "Free — upgrade to give all members Pro access"}
                   </div>
+                </div>
+                {/* Plan changes are server-side only (Stripe webhook). Until Stripe is
+                    wired, upgrades go through email. */}
+                {!isPaidPro && (
+                  <a href="mailto:bryce@boomlog.app?subject=Upgrade%20to%20BoomLog%20Pro"
+                    style={{ ...softBtnT, background: theme.green, color:"#fff", textDecoration:"none" }}>
+                    Contact us to upgrade
+                  </a>
                 )}
               </div>
             )}
 
-            {/* Appearance */}
-            <div style={{ ...cardT, padding: isMobile ? "10px 12px" : "14px 18px", marginBottom:10 }}>
-              <div style={{ ...sectionTitleT, marginBottom:10 }}>Appearance</div>
-              <div style={{ display:"flex", alignItems:"center", justifyContent:"space-between", marginBottom:12 }}>
-                <span style={{ fontSize:13, fontWeight:600, color: theme.ink }}>Dark mode</span>
-                <button onClick={() => setDarkMode(d => !d)} style={{
-                  width:46, height:26, borderRadius:13, border:"none", cursor:"pointer", position:"relative",
-                  background: darkMode ? theme.green : (theme.dash), transition:"background 0.15s",
-                }}>
-                  <span style={{
-                    position:"absolute", top:2, left: darkMode ? 22 : 2, width:22, height:22, borderRadius:"50%",
-                    background: theme.card, boxShadow:"0 1px 3px rgba(0,0,0,0.3)", transition:"left 0.15s",
-                  }} />
-                </button>
+            {/* Farm Location */}
+            {isOwner && (
+              <div style={acctCardT}>
+                <div style={{ ...sectionTitleT, marginBottom:6 }}>Farm Location</div>
+                <div style={{ ...noteT, marginBottom:10 }}>
+                  Used for weather auto-fill on tickets. Enter a city, town, or postal code — works worldwide.
+                </div>
+                {currentOrg?.farm_zip && (
+                  <div style={{ fontSize: isMobile ? 13 : 12, color: theme.onGreen, fontWeight:600, marginBottom:8 }}>
+                    Current: {currentOrg.farm_zip}
+                    <span style={{ fontWeight:400, color: theme.mut, marginLeft:8, fontFamily: isMobile ? "'Space Grotesk',monospace" : "inherit" }}>
+                      ({parseFloat(currentOrg.farm_lat).toFixed(4)}, {parseFloat(currentOrg.farm_lng).toFixed(4)})
+                    </span>
+                  </div>
+                )}
+                <div style={{ display:"flex", gap:8, alignItems:"center" }}>
+                  <input
+                    value={farmZipDraft}
+                    onChange={e => setFarmZipDraft(e.target.value)}
+                    onKeyDown={e => e.key === "Enter" && saveFarmZip()}
+                    placeholder="e.g. Lyford, TX or 78560"
+                    style={{ ...inp, flex:1, fontSize: isMobile ? 16 : 13 }}
+                  />
+                  <button onClick={saveFarmZip} disabled={farmZipSaving || !farmZipDraft.trim()}
+                    style={addBtnT(!!farmZipDraft.trim())}>
+                    {farmZipSaving ? "Looking up…" : "Find Location"}
+                  </button>
+                </div>
               </div>
-              <div style={{ fontSize:13, fontWeight:600, color: theme.ink, marginBottom:8 }}>Accent color</div>
-              <div style={{ display:"flex", gap: isMobile ? 12 : 8, padding: isMobile ? "0 4px" : 0 }}>
-                {ACCENTS.map(c => (
-                  // Mobile: selection is a ring in the ink color (a #333 border vanishes in dark mode).
-                  <button key={c} onClick={() => setAccent(c)} title={c} aria-label={`Accent ${c}`} style={{
-                    width:34, height:34, borderRadius:"50%", background:c, cursor:"pointer", border:"none",
-                    boxShadow: accent === c ? `0 0 0 3px ${theme.card}, 0 0 0 5px ${theme.ink}` : "none",
-                  }} />
-                ))}
+            )}
+
+            {/* Unit System */}
+            {isOwner && (
+              <div style={acctCardT}>
+                <div style={{ ...sectionTitleT, marginBottom:6 }}>Unit System</div>
+                <div style={{ ...noteT, marginBottom:10 }}>
+                  Sets the measurement system for all members of this org. Data is stored in imperial — metric is a display conversion.
+                </div>
+                <div style={{ display:"flex", gap: isMobile ? 8 : 6 }}>
+                  {[["imperial","Imperial (US)  —  ac, gal, °F, mph"],["metric","Metric (SI)  —  ha, L, °C, km/h"]].map(([val, label]) => (
+                    <button key={val}
+                      onClick={async () => {
+                        const { error } = await supabase.from("organizations").update({ unit_system: val }).eq("id", currentOrg.id);
+                        if (error) showToast("Failed to update: " + error.message);
+                        else setCurrentOrg(prev => ({ ...prev, unit_system: val }));
+                      }}
+                      style={{
+                        flex:1, padding:"11px 8px", cursor:"pointer", fontSize:13, fontWeight:700, fontFamily:"inherit", lineHeight:1.35,
+                        ...pillBtn(currentOrg?.unit_system === val), borderRadius:12,
+                      }}>
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Crops */}
+            {isOwner && (
+              <div style={acctCardT}>
+                <div style={{ ...sectionTitleT, marginBottom:6 }}>Crops</div>
+                <div style={{ ...noteT, marginBottom:10 }}>
+                  Check every crop your operation grows — these appear as quick-select buttons on new tickets.
+                </div>
+
+                {orgCrops.length > 0 && (
+                  <div style={{ display:"flex", flexWrap:"wrap", gap: isMobile ? 6 : 5, marginBottom:10 }}>
+                    {orgCrops.map(crop => (
+                      <span key={crop} style={{ display:"flex", alignItems:"center", gap:2, background: theme.tintGreen, borderRadius:9, padding:"2px 2px 2px 11px", fontSize:13, fontWeight:700, color: theme.onGreen }}>
+                        {crop}
+                        <button onClick={() => removeOrgCrop(crop)} aria-label={`Remove ${crop}`} style={{ background:"none", border:"none", cursor:"pointer", color: theme.onGreen, opacity:0.7, fontSize:17, width:28, height:28, lineHeight:1, display:"flex", alignItems:"center", justifyContent:"center" }}>×</button>
+                      </span>
+                    ))}
+                  </div>
+                )}
+
+                <div style={{ border:`1.5px solid ${theme.inputLine}`, borderRadius:10, overflow:"hidden", marginBottom:8 }}>
+                  <button
+                    onClick={() => isMobile && setCropListOpen(o => !o)}
+                    style={{ width:"100%", padding: isMobile ? "11px 12px" : "8px 12px", background: theme.fill, border:"none", borderBottom: isMobile && !cropListOpen ? "none" : `1px solid ${theme.inputLine}`, display:"flex", justifyContent:"space-between", alignItems:"center", cursor: isMobile ? "pointer" : "default", textAlign:"left", fontFamily:"inherit" }}
+                  >
+                    <span style={{ fontSize:12, fontWeight:700, color: theme.ink2 }}>Select from list</span>
+                    <span style={{ display:"flex", alignItems:"center", gap:6 }}>
+                      <span style={{ fontWeight:400, color: theme.mut, fontSize:11 }}>{CROPS_LIST.filter(c => orgCrops.includes(c)).length} / {CROPS_LIST.length}</span>
+                      {isMobile && <span style={{ color: theme.mut, fontSize:12 }}>{cropListOpen ? "▲" : "▼"}</span>}
+                    </span>
+                  </button>
+                  {(!isMobile || cropListOpen) && (
+                    <div style={isMobile ? {} : { maxHeight:220, overflowY:"auto" }}>
+                      {CROPS_LIST.map(crop => {
+                        const active = orgCrops.includes(crop);
+                        return (
+                          <label key={crop} style={{ display:"flex", alignItems:"center", gap: isMobile ? 10 : 8, padding: isMobile ? "10px 12px" : "5px 12px", cursor:"pointer",
+                            background: active ? theme.tintGreen : "transparent", borderBottom:`1px solid ${theme.line}` }}>
+                            <input type="checkbox" checked={active}
+                              onChange={() => active ? removeOrgCrop(crop) : saveOrgCrops([...orgCrops, crop])}
+                              style={{ accentColor: theme.green, flexShrink:0, ...(isMobile ? { width:18, height:18, margin:0 } : {}) }} />
+                            <span style={{ fontSize: isMobile ? 14 : 13, color: active ? (isMobile ? theme.onGreen : theme.green) : theme.ink, fontWeight: active ? 600 : 400 }}>{crop}</span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                <div style={{ display:"flex", gap:8 }}>
+                  <input value={cropInput} onChange={e => setCropInput(e.target.value)}
+                    onKeyDown={e => e.key === "Enter" && addOrgCrop()}
+                    placeholder="Add a crop not in the list above…"
+                    style={{ ...inp, flex:1, fontSize: isMobile ? 16 : 13 }} />
+                  <button onClick={addOrgCrop} disabled={!cropInput.trim()}
+                    style={addBtnT(!!cropInput.trim())}>
+                    + Add
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Operation Features — opt-in specialty tools */}
+            {isOwner && (
+              <div style={acctCardT}>
+                <div style={{ ...sectionTitleT, marginBottom:6 }}>Operation Features</div>
+                <div style={{ ...noteT, marginBottom:10 }}>
+                  Turn on specialty tools for your operation. They apply to everyone in this org; turned-off tools stay hidden.
+                </div>
+                {[
+                  ["targetZone", "Target Zone / Spot Spray",
+                   "Adds a Target Zone option to Tank Setup. Loads and tank mix are calculated on a reduced rate while the ticket still shows the broadcast gal/acre."],
+                ].map(([key, label, desc]) => {
+                  const on = !!orgFeatures[key];
+                  return (
+                    <label key={key} style={toggleCardT(on, theme.purple, theme.tintPurple, { alignItems:"flex-start", marginBottom:6 })}>
+                      <input type="checkbox" checked={on}
+                        onChange={async e => {
+                          const next = { ...orgFeatures, [key]: e.target.checked };
+                          const { error } = await supabase.from("organizations").update({ features: next }).eq("id", currentOrg.id);
+                          if (error) showToast("Failed to update: " + error.message);
+                          else setCurrentOrg(prev => ({ ...prev, features: next }));
+                        }}
+                        style={{ width:20, height:20, accentColor: theme.purple, flexShrink:0, marginTop:1 }}/>
+                      <div>
+                        <div style={{ fontWeight:700, fontSize:14, color: on ? theme.purple : theme.ink }}>{label}</div>
+                        <div style={{ fontSize: isMobile ? 12 : 11, color: theme.mut, marginTop:2, lineHeight: isMobile ? 1.4 : undefined }}>{desc}</div>
+                      </div>
+                    </label>
+                  );
+                })}
+              </div>
+            )}
+            </div>
+
+            <div style={acctLabelT}>Team</div>
+            <div style={acctColsT}>
+            {/* Members list */}
+            <div style={acctCardT}>
+              <div style={sectionTitleT}>Members</div>
+              {/* Mobile: one row per member instead of a table, so the role picker
+                  can be full size (16px — iOS zooms on smaller inputs). */}
+              {isMobile ? (
+                <div style={{ display:"flex", flexDirection:"column" }}>
+                  {orgMembers.map((m, i) => {
+                    const isMe = m.user_id === session.user.id;
+                    return (
+                      <div key={m.id} style={{ padding:"11px 2px", borderTop: i ? `1px solid ${theme.divider}` : "none" }}>
+                        <div style={{ display:"flex", alignItems:"center", gap:8, marginBottom: isOwner && !isMe ? 8 : 2 }}>
+                          <div style={{ flex:1, minWidth:0, fontSize:14, fontWeight:600, color: m.status === "pending" ? theme.mut : theme.ink, overflow:"hidden", textOverflow:"ellipsis", whiteSpace:"nowrap" }}>
+                            {m.invited_email || "—"}
+                          </div>
+                          <span style={{ flexShrink:0, borderRadius:6, padding:"2px 7px", fontSize:10.5, fontWeight:700,
+                            background: m.status === "active" ? theme.tintGreen : theme.tintAmber,
+                            color: m.status === "active" ? theme.onGreen : theme.amber }}>{m.status}</span>
+                        </div>
+                        {isOwner && !isMe ? (
+                          <div style={{ display:"flex", gap:8, alignItems:"center" }}>
+                            <select value={m.role} onChange={e => changeMemberRole(m, e.target.value)} aria-label="Role" style={{ ...sel, flex:1, padding:"8px 10px" }}>
+                              <option value="owner">Owner</option>
+                              <option value="member">Member</option>
+                              <option value="applicator">Applicator</option>
+                              <option value="viewer">Viewer</option>
+                            </select>
+                            <button onClick={() => removeMember(m)} aria-label={`Remove ${m.invited_email || "member"}`}
+                              style={{ flexShrink:0, background: theme.fill, border:"none", borderRadius:10, padding:"0 13px", minHeight:42, cursor:"pointer", color: theme.red, fontSize:13, fontWeight:700, fontFamily:"inherit" }}>Remove</button>
+                          </div>
+                        ) : (
+                          <div style={{ fontSize:12, color: theme.mut, textTransform:"capitalize" }}>{m.role}{isMe ? " · you" : ""}</div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+              <table style={{ width:"100%", borderCollapse:"collapse", fontSize:12 }}>
+                <thead>
+                  <tr>
+                    {["Email","Role","Status", isOwner ? "Remove" : ""].filter(Boolean).map(h => (
+                      <th key={h} style={{ ...th, padding:"8px" }}>{h}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {orgMembers.map(m => (
+                    <tr key={m.id} style={{ borderBottom:`1px solid ${theme.divider}` }}>
+                      <td style={{ padding:"6px 8px", color: m.status === "pending" ? theme.mut : theme.ink }}>
+                        {m.invited_email || "—"}
+                      </td>
+                      <td style={{ padding:"6px 8px" }}>
+                        {isOwner && m.user_id !== session.user.id ? (
+                          <select value={m.role} onChange={e => changeMemberRole(m, e.target.value)} style={{ border:`1px solid ${theme.inputLine}`, borderRadius:7, fontSize:12, padding:"4px 6px", fontFamily:"inherit", background: theme.input, color: theme.ink }}>
+                            <option value="owner">Owner</option>
+                            <option value="member">Member</option>
+                            <option value="applicator">Applicator</option>
+                            <option value="viewer">Viewer</option>
+                          </select>
+                        ) : (
+                          <span style={{ fontWeight: m.user_id === session.user.id ? 700 : 400 }}>{m.role}</span>
+                        )}
+                      </td>
+                      <td style={{ padding:"6px 8px" }}>
+                        <span style={{
+                          background: m.status === "active" ? theme.tintGreen : theme.tintAmber,
+                          color: m.status === "active" ? theme.onGreen : theme.amber,
+                          borderRadius:4, padding:"2px 6px", fontSize:10, fontWeight:700
+                        }}>{m.status}</span>
+                      </td>
+                      {isOwner && (
+                        <td style={{ padding:"6px 8px" }}>
+                          {m.user_id !== session.user.id ? (
+                            <button onClick={() => removeMember(m)} style={{ background:"none", border:"none", cursor:"pointer", color: theme.red, fontSize:16 }}>×</button>
+                          ) : <span style={{ color: theme.mut, fontSize:12 }}>you</span>}
+                        </td>
+                      )}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              )}
+            </div>
+
+            {/* Invite form — owner only, Pro */}
+            {isOwner && proLock(
+              <div style={acctCardT}>
+                <div style={sectionTitleT}>Invite Someone</div>
+                <div style={{ ...noteT, marginBottom:12 }}>
+                  Enter their email below, then send them the app link. When they sign up, they will automatically join <strong>{currentOrg?.name}</strong> and see all shared data.
+                </div>
+                <div style={isMobile
+                  ? { display:"flex", flexDirection:"column", gap:10, alignItems:"stretch" }
+                  : { display:"flex", gap:8, flexWrap:"wrap", alignItems:"flex-end" }}>
+                  <div>
+                    <div style={labelT}>Email</div>
+                    <input
+                      type="email"
+                      placeholder="coworker@email.com"
+                      value={inviteEmail}
+                      onChange={e => setInviteEmail(e.target.value)}
+                      style={{ ...inp, width: isMobile ? "100%" : 200 }}
+                    />
+                  </div>
+                  <div>
+                    <div style={labelT}>Role</div>
+                    <select value={inviteRole} onChange={e => setInviteRole(e.target.value)}
+                      style={isMobile ? sel : { ...sel, width:"auto" }}>
+                      <option value="member">Member — can create tickets, read settings</option>
+                      <option value="applicator">Applicator — applicator view only</option>
+                      <option value="viewer">Viewer — read-only</option>
+                      <option value="owner">Owner — full access</option>
+                    </select>
+                  </div>
+                  <button
+                    onClick={async () => {
+                      const email = inviteEmail.trim().toLowerCase();
+                      if (!email) return;
+                      const { error } = await supabase.from("org_memberships").insert({
+                        org_id: currentOrg.id,
+                        invited_email: email,
+                        role: inviteRole,
+                        status: "pending",
+                        user_id: null,
+                      });
+                      if (error) showToast(error.message);
+                      else {
+                        showToast(`Invite saved for ${email}`, "success");
+                        setInviteEmail("");
+                        setOrgMembers(prev => [...prev, { id: Date.now(), org_id: currentOrg.id, invited_email: email, role: inviteRole, status: "pending", user_id: null }]);
+                      }
+                    }}
+                    disabled={!inviteEmail.trim()}
+                    style={addBtnT(!!inviteEmail.trim())}>
+                    Send Invite
+                  </button>
+                </div>
+                <div style={{ marginTop:12, background: theme.fill, borderRadius: isMobile ? 10 : 6, padding:"10px 12px", fontSize: isMobile ? 12 : 11, color: theme.ink2 }}>
+                  <strong>App link to share:</strong>{" "}
+                  <a href="https://boomlog.app" target="_blank" rel="noopener noreferrer" style={{ color: theme.onGreen }}>
+                    boomlog.app
+                  </a>
+                </div>
+              </div>
+            )}
+            </div>
+
+            <div style={acctLabelT}>Records &amp; sharing</div>
+            <div style={acctColsT}>
+            {/* Reporting — the TDA report of every record is free; date ranges and CSV are Pro */}
+            <div style={acctCardT}>
+              <div style={sectionTitleT}>Reports</div>
+              {!isPro && (
+                <div style={{ ...noteT, marginBottom:8 }}>
+                  The TDA report of all your records is free. Date ranges and CSV export are Pro.
+                </div>
+              )}
+              {proLock(
+              <div style={{ display:"flex", alignItems:"center", gap:4, marginBottom:8 }}>
+                <input type="date" value={tdaFrom} onChange={e=>setTdaFrom(e.target.value)}
+                  style={isMobile ? { ...inp, padding:"8px 8px", flex:1, minWidth:0 } : { border:`1.5px solid ${theme.line}`, borderRadius:5, padding:"6px 6px", fontSize:13, fontFamily:"inherit", flex:1, minWidth:0 }}
+                  title="Report from date"/>
+                <span style={{ fontSize:12, color: theme.mut, flexShrink:0 }}>–</span>
+                <input type="date" value={tdaTo} onChange={e=>setTdaTo(e.target.value)}
+                  style={isMobile ? { ...inp, padding:"8px 8px", flex:1, minWidth:0 } : { border:`1.5px solid ${theme.line}`, borderRadius:5, padding:"6px 6px", fontSize:13, fontFamily:"inherit", flex:1, minWidth:0 }}
+                  title="Report to date"/>
+              </div>
+              )}
+              <div style={{ display:"flex", gap:8 }}>
+                <button onClick={() => isPro && downloadCSV(tickets, currentOrg?.name, isMetric, chemicals)} disabled={!tickets.length || !isPro}
+                  title={isPro ? undefined : "CSV export — Pro feature"} style={{
+                  ...softBtnT, flex:1, padding:"13px 0", fontSize:14, color: theme.ink, opacity: tickets.length && isPro ? 1 : 0.45,
+                  cursor: tickets.length && isPro ? "pointer" : "not-allowed",
+                }}>{isPro ? "CSV" : "🔒 CSV"}</button>
+                <button onClick={() => {
+                  // Free: every record. Pro: the chosen date range.
+                  const filtered = !isPro ? tickets : tickets.filter(t => {
+                    const fs = t.fieldSchedule || [];
+                    const appDate = fs.find(s => s.actualDateEnd)?.actualDateEnd
+                                 || fs.find(s => s.actualDateStart)?.actualDateStart;
+                    if (tdaFrom && appDate < tdaFrom) return false;
+                    if (tdaTo   && appDate > tdaTo)   return false;
+                    return true;
+                  });
+                  if (!filtered.length) return alert("No tickets in selected date range.");
+                  downloadTDAReport(filtered, currentOrg?.name, chemicals);
+                }} disabled={!tickets.length} style={{
+                  ...softBtnT, flex:1, padding:"13px 0", fontSize:14, background: tickets.length ? theme.header : theme.fill,
+                  color: tickets.length ? "#fff" : theme.mut, cursor: tickets.length ? "pointer" : "default",
+                }}>TDA Report</button>
               </div>
             </div>
 
+            {/* Sheets export token — Pro */}
+            {isOwner && proLock(
+              <div style={acctCardT}>
+                <div style={{ ...sectionTitleT, marginBottom:6 }}>Sheets export</div>
+                <div style={{ ...noteT, marginBottom:12 }}>
+                  A token for the Google Sheet that pulls your TDA records. It replaces the
+                  email and password the Apps Script used to send — delete those from the script
+                  once you have switched, and change that password, since it has been sitting in
+                  the script.
+                </div>
+
+                {exportTokens.filter(t => !t.revoked_at).length === 0 && (
+                  <button onClick={createExportToken} disabled={exportWorking} style={addBtnT(!exportWorking)}>
+                    {exportWorking ? "…" : "Create export token"}
+                  </button>
+                )}
+
+                {exportTokens.filter(t => !t.revoked_at).map(t => {
+                  const shown = revealedToken === t.id;
+                  return (
+                    <div key={t.id} style={{ border:`1.5px solid ${theme.inputLine}`, borderRadius:11, padding:"12px 13px" }}>
+                      <div style={{ fontSize:11.5, fontWeight:800, color: theme.mut, textTransform:"uppercase", letterSpacing:0.5, marginBottom:5 }}>
+                        {t.last_used_at
+                          ? `Last used ${new Date(t.last_used_at).toLocaleString()}`
+                          : "Never used yet"}
+                      </div>
+                      <div style={{ fontSize:12, color: theme.ink2, wordBreak:"break-all", fontFamily:"ui-monospace, Consolas, monospace",
+                                    background: theme.fill, borderRadius:8, padding:"8px 10px" }}>
+                        {shown ? t.token : `${t.token.slice(0, 6)}${"•".repeat(24)}`}
+                      </div>
+                      <div style={{ display:"flex", gap:6, flexWrap:"wrap", marginTop:10 }}>
+                        <button onClick={() => {
+                          navigator.clipboard?.writeText(appsScriptSnippet(t.token))
+                            .then(() => showToast("Apps Script snippet copied.", "success"))
+                            .catch(() => showToast("Could not copy — reveal the token and copy it by hand."));
+                        }} style={addBtnT(true)}>Copy Apps Script snippet</button>
+                        <button onClick={() => setRevealedToken(shown ? null : t.id)} style={softBtnT}>
+                          {shown ? "Hide" : "Reveal"}
+                        </button>
+                        <button onClick={() => revokeExportToken(t.id)} style={{ ...softBtnT, color: theme.red }}>Revoke</button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
             {/* Field re-entry posting (public QR) — Pro */}
             {isOwner && proLock(
-              <div style={{ ...cardT, padding: isMobile ? "10px 12px" : "14px 18px", marginBottom:10 }}>
+              <div style={acctCardT}>
                 <div style={{ ...sectionTitleT, marginBottom:6 }}>Field re-entry posting</div>
                 <div style={{ ...noteT, marginBottom:12 }}>
                   A QR code for the field gate. Anyone who scans it sees which fields are still
@@ -8588,420 +8979,66 @@ export default function App() {
                 )}
               </div>
             )}
+            </div>
 
-            {/* Sheets export token — Pro */}
-            {isOwner && proLock(
-              <div style={{ ...cardT, padding: isMobile ? "10px 12px" : "14px 18px", marginBottom:10 }}>
-                <div style={{ ...sectionTitleT, marginBottom:6 }}>Sheets export</div>
-                <div style={{ ...noteT, marginBottom:12 }}>
-                  A token for the Google Sheet that pulls your TDA records. It replaces the
-                  email and password the Apps Script used to send — delete those from the script
-                  once you have switched, and change that password, since it has been sitting in
-                  the script.
-                </div>
-
-                {exportTokens.filter(t => !t.revoked_at).length === 0 && (
-                  <button onClick={createExportToken} disabled={exportWorking} style={addBtnT(!exportWorking)}>
-                    {exportWorking ? "…" : "Create export token"}
-                  </button>
-                )}
-
-                {exportTokens.filter(t => !t.revoked_at).map(t => {
-                  const shown = revealedToken === t.id;
-                  return (
-                    <div key={t.id} style={{ border:`1.5px solid ${theme.inputLine}`, borderRadius:11, padding:"12px 13px" }}>
-                      <div style={{ fontSize:11.5, fontWeight:800, color: theme.mut, textTransform:"uppercase", letterSpacing:0.5, marginBottom:5 }}>
-                        {t.last_used_at
-                          ? `Last used ${new Date(t.last_used_at).toLocaleString()}`
-                          : "Never used yet"}
-                      </div>
-                      <div style={{ fontSize:12, color: theme.ink2, wordBreak:"break-all", fontFamily:"ui-monospace, Consolas, monospace",
-                                    background: theme.fill, borderRadius:8, padding:"8px 10px" }}>
-                        {shown ? t.token : `${t.token.slice(0, 6)}${"•".repeat(24)}`}
-                      </div>
-                      <div style={{ display:"flex", gap:6, flexWrap:"wrap", marginTop:10 }}>
-                        <button onClick={() => {
-                          navigator.clipboard?.writeText(appsScriptSnippet(t.token))
-                            .then(() => showToast("Apps Script snippet copied.", "success"))
-                            .catch(() => showToast("Could not copy — reveal the token and copy it by hand."));
-                        }} style={addBtnT(true)}>Copy Apps Script snippet</button>
-                        <button onClick={() => setRevealedToken(shown ? null : t.id)} style={softBtnT}>
-                          {shown ? "Hide" : "Reveal"}
-                        </button>
-                        <button onClick={() => revokeExportToken(t.id)} style={{ ...softBtnT, color: theme.red }}>Revoke</button>
-                      </div>
-                    </div>
-                  );
-                })}
+            <div style={acctLabelT}>App</div>
+            <div style={acctColsT}>
+            {/* Appearance */}
+            <div style={acctCardT}>
+              <div style={{ ...sectionTitleT, marginBottom:10 }}>Appearance</div>
+              <div style={{ display:"flex", alignItems:"center", justifyContent:"space-between", marginBottom:12 }}>
+                <span style={{ fontSize:13, fontWeight:600, color: theme.ink }}>Dark mode</span>
+                <button onClick={() => setDarkMode(d => !d)} style={{
+                  width:46, height:26, borderRadius:13, border:"none", cursor:"pointer", position:"relative",
+                  background: darkMode ? theme.green : (theme.dash), transition:"background 0.15s",
+                }}>
+                  <span style={{
+                    position:"absolute", top:2, left: darkMode ? 22 : 2, width:22, height:22, borderRadius:"50%",
+                    background: theme.card, boxShadow:"0 1px 3px rgba(0,0,0,0.3)", transition:"left 0.15s",
+                  }} />
+                </button>
               </div>
-            )}
+              <div style={{ fontSize:13, fontWeight:600, color: theme.ink, marginBottom:8 }}>Accent color</div>
+              <div style={{ display:"flex", gap: isMobile ? 12 : 8, padding: isMobile ? "0 4px" : 0 }}>
+                {ACCENTS.map(c => (
+                  // Mobile: selection is a ring in the ink color (a #333 border vanishes in dark mode).
+                  <button key={c} onClick={() => setAccent(c)} title={c} aria-label={`Accent ${c}`} style={{
+                    width:34, height:34, borderRadius:"50%", background:c, cursor:"pointer", border:"none",
+                    boxShadow: accent === c ? `0 0 0 3px ${theme.card}, 0 0 0 5px ${theme.ink}` : "none",
+                  }} />
+                ))}
+              </div>
+            </div>
 
-            {/* Crops */}
+            {/* Setup guide — the way back in once the wizard is finished or the
+                checklist dismissed, so neither is a one-way door. */}
             {isOwner && (
-              <div style={{ ...cardT, padding: isMobile ? "10px 12px" : "14px 18px", marginBottom:10 }}>
-                <div style={{ ...sectionTitleT, marginBottom:6 }}>Crops</div>
+              <div style={acctCardT}>
+                <div style={{ ...sectionTitleT, marginBottom:6 }}>Setup Guide</div>
                 <div style={{ ...noteT, marginBottom:10 }}>
-                  Check every crop your operation grows — these appear as quick-select buttons on new tickets.
+                  Run through the farm basics again, or bring back the Get Started checklist on your Tickets screen.
                 </div>
-
-                {orgCrops.length > 0 && (
-                  <div style={{ display:"flex", flexWrap:"wrap", gap: isMobile ? 6 : 5, marginBottom:10 }}>
-                    {orgCrops.map(crop => (
-                      <span key={crop} style={{ display:"flex", alignItems:"center", gap:2, background: theme.tintGreen, borderRadius:9, padding:"2px 2px 2px 11px", fontSize:13, fontWeight:700, color: theme.onGreen }}>
-                        {crop}
-                        <button onClick={() => removeOrgCrop(crop)} aria-label={`Remove ${crop}`} style={{ background:"none", border:"none", cursor:"pointer", color: theme.onGreen, opacity:0.7, fontSize:17, width:28, height:28, lineHeight:1, display:"flex", alignItems:"center", justifyContent:"center" }}>×</button>
-                      </span>
-                    ))}
-                  </div>
-                )}
-
-                <div style={{ border:`1.5px solid ${theme.inputLine}`, borderRadius:10, overflow:"hidden", marginBottom:8 }}>
-                  <button
-                    onClick={() => isMobile && setCropListOpen(o => !o)}
-                    style={{ width:"100%", padding: isMobile ? "11px 12px" : "8px 12px", background: theme.fill, border:"none", borderBottom: isMobile && !cropListOpen ? "none" : `1px solid ${theme.inputLine}`, display:"flex", justifyContent:"space-between", alignItems:"center", cursor: isMobile ? "pointer" : "default", textAlign:"left", fontFamily:"inherit" }}
-                  >
-                    <span style={{ fontSize:12, fontWeight:700, color: theme.ink2 }}>Select from list</span>
-                    <span style={{ display:"flex", alignItems:"center", gap:6 }}>
-                      <span style={{ fontWeight:400, color: theme.mut, fontSize:11 }}>{CROPS_LIST.filter(c => orgCrops.includes(c)).length} / {CROPS_LIST.length}</span>
-                      {isMobile && <span style={{ color: theme.mut, fontSize:12 }}>{cropListOpen ? "▲" : "▼"}</span>}
-                    </span>
-                  </button>
-                  {(!isMobile || cropListOpen) && (
-                    <div style={isMobile ? {} : { maxHeight:220, overflowY:"auto" }}>
-                      {CROPS_LIST.map(crop => {
-                        const active = orgCrops.includes(crop);
-                        return (
-                          <label key={crop} style={{ display:"flex", alignItems:"center", gap: isMobile ? 10 : 8, padding: isMobile ? "10px 12px" : "5px 12px", cursor:"pointer",
-                            background: active ? theme.tintGreen : "transparent", borderBottom:`1px solid ${theme.line}` }}>
-                            <input type="checkbox" checked={active}
-                              onChange={() => active ? removeOrgCrop(crop) : saveOrgCrops([...orgCrops, crop])}
-                              style={{ accentColor: theme.green, flexShrink:0, ...(isMobile ? { width:18, height:18, margin:0 } : {}) }} />
-                            <span style={{ fontSize: isMobile ? 14 : 13, color: active ? (isMobile ? theme.onGreen : theme.green) : theme.ink, fontWeight: active ? 600 : 400 }}>{crop}</span>
-                          </label>
-                        );
-                      })}
-                    </div>
+                <div style={{ display:"flex", gap:8, flexWrap:"wrap" }}>
+                  <button onClick={() => setWizardOpen(true)} style={softBtnT}>Run setup guide</button>
+                  {orgFeatures.setupHidden && !setupComplete && (
+                    <button onClick={() => markSetupDone({ setupHidden: false })} style={softBtnT}>
+                      Show the checklist
+                    </button>
                   )}
                 </div>
-
-                <div style={{ display:"flex", gap:8 }}>
-                  <input value={cropInput} onChange={e => setCropInput(e.target.value)}
-                    onKeyDown={e => e.key === "Enter" && addOrgCrop()}
-                    placeholder="Add a crop not in the list above…"
-                    style={{ ...inp, flex:1, fontSize: isMobile ? 16 : 13 }} />
-                  <button onClick={addOrgCrop} disabled={!cropInput.trim()}
-                    style={addBtnT(!!cropInput.trim())}>
-                    + Add
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {/* Unit System */}
-            {isOwner && (
-              <div style={{ ...cardT, padding: isMobile ? "10px 12px" : "14px 18px", marginBottom:10 }}>
-                <div style={{ ...sectionTitleT, marginBottom:6 }}>Unit System</div>
-                <div style={{ ...noteT, marginBottom:10 }}>
-                  Sets the measurement system for all members of this org. Data is stored in imperial — metric is a display conversion.
-                </div>
-                <div style={{ display:"flex", gap: isMobile ? 8 : 6 }}>
-                  {[["imperial","Imperial (US)  —  ac, gal, °F, mph"],["metric","Metric (SI)  —  ha, L, °C, km/h"]].map(([val, label]) => (
-                    <button key={val}
-                      onClick={async () => {
-                        const { error } = await supabase.from("organizations").update({ unit_system: val }).eq("id", currentOrg.id);
-                        if (error) showToast("Failed to update: " + error.message);
-                        else setCurrentOrg(prev => ({ ...prev, unit_system: val }));
-                      }}
-                      style={{
-                        flex:1, padding:"11px 8px", cursor:"pointer", fontSize:13, fontWeight:700, fontFamily:"inherit", lineHeight:1.35,
-                        ...pillBtn(currentOrg?.unit_system === val), borderRadius:12,
-                      }}>
-                      {label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {/* Operation Features — opt-in specialty tools */}
-            {isOwner && (
-              <div style={{ ...cardT, padding: isMobile ? "10px 12px" : "14px 18px", marginBottom:10 }}>
-                <div style={{ ...sectionTitleT, marginBottom:6 }}>Operation Features</div>
-                <div style={{ ...noteT, marginBottom:10 }}>
-                  Turn on specialty tools for your operation. They apply to everyone in this org; turned-off tools stay hidden.
-                </div>
-                {[
-                  ["targetZone", "Target Zone / Spot Spray",
-                   "Adds a Target Zone option to Tank Setup. Loads and tank mix are calculated on a reduced rate while the ticket still shows the broadcast gal/acre."],
-                ].map(([key, label, desc]) => {
-                  const on = !!orgFeatures[key];
-                  return (
-                    <label key={key} style={toggleCardT(on, theme.purple, theme.tintPurple, { alignItems:"flex-start", marginBottom:6 })}>
-                      <input type="checkbox" checked={on}
-                        onChange={async e => {
-                          const next = { ...orgFeatures, [key]: e.target.checked };
-                          const { error } = await supabase.from("organizations").update({ features: next }).eq("id", currentOrg.id);
-                          if (error) showToast("Failed to update: " + error.message);
-                          else setCurrentOrg(prev => ({ ...prev, features: next }));
-                        }}
-                        style={{ width:20, height:20, accentColor: theme.purple, flexShrink:0, marginTop:1 }}/>
-                      <div>
-                        <div style={{ fontWeight:700, fontSize:14, color: on ? theme.purple : theme.ink }}>{label}</div>
-                        <div style={{ fontSize: isMobile ? 12 : 11, color: theme.mut, marginTop:2, lineHeight: isMobile ? 1.4 : undefined }}>{desc}</div>
-                      </div>
-                    </label>
-                  );
-                })}
-              </div>
-            )}
-
-            {/* Farm Location */}
-            {isOwner && (
-              <div style={{ ...cardT, padding: isMobile ? "10px 12px" : "14px 18px", marginBottom:10 }}>
-                <div style={{ ...sectionTitleT, marginBottom:6 }}>Farm Location</div>
-                <div style={{ ...noteT, marginBottom:10 }}>
-                  Used for weather auto-fill on tickets. Enter a city, town, or postal code — works worldwide.
-                </div>
-                {currentOrg?.farm_zip && (
-                  <div style={{ fontSize: isMobile ? 13 : 12, color: theme.onGreen, fontWeight:600, marginBottom:8 }}>
-                    Current: {currentOrg.farm_zip}
-                    <span style={{ fontWeight:400, color: theme.mut, marginLeft:8, fontFamily: isMobile ? "'Space Grotesk',monospace" : "inherit" }}>
-                      ({parseFloat(currentOrg.farm_lat).toFixed(4)}, {parseFloat(currentOrg.farm_lng).toFixed(4)})
-                    </span>
+                {!setupComplete && (
+                  <div style={{ ...noteT, marginTop:9 }}>
+                    {setupSteps.filter(s => !s.done).length} of {setupSteps.length} steps still to do.
                   </div>
                 )}
-                <div style={{ display:"flex", gap:8, alignItems:"center" }}>
-                  <input
-                    value={farmZipDraft}
-                    onChange={e => setFarmZipDraft(e.target.value)}
-                    onKeyDown={e => e.key === "Enter" && saveFarmZip()}
-                    placeholder="e.g. Lyford, TX or 78560"
-                    style={{ ...inp, flex:1, fontSize: isMobile ? 16 : 13 }}
-                  />
-                  <button onClick={saveFarmZip} disabled={farmZipSaving || !farmZipDraft.trim()}
-                    style={addBtnT(!!farmZipDraft.trim())}>
-                    {farmZipSaving ? "Looking up…" : "Find Location"}
-                  </button>
-                </div>
               </div>
             )}
-
-            {/* Org plan */}
-            {isOwner && (
-              <div style={{ ...cardT, padding: isMobile ? "10px 12px" : "14px 18px", marginBottom:10, display:"flex", alignItems:"center", justifyContent:"space-between", flexWrap:"wrap", gap:8 }}>
-                <div>
-                  <div style={{ ...sectionTitleT, marginBottom:2 }}>Organization Plan</div>
-                  <div style={{ fontSize: isMobile ? 12 : 11, color: theme.mut }}>
-                    {isPaidPro ? "⭐ Pro — all members have Pro access"
-                      : trialLeft > 0 ? `⭐ Pro trial — ${trialLeft} day${trialLeft === 1 ? "" : "s"} left. AI tools are capped at 25 requests a day during the trial. After it ends, Pro features lock and every record stays.`
-                      : "Free — upgrade to give all members Pro access"}
-                  </div>
-                </div>
-                {/* Plan changes are server-side only (Stripe webhook). Until Stripe is
-                    wired, upgrades go through email. */}
-                {!isPaidPro && (
-                  <a href="mailto:bryce@boomlog.app?subject=Upgrade%20to%20BoomLog%20Pro"
-                    style={{ ...softBtnT, background: theme.green, color:"#fff", textDecoration:"none" }}>
-                    Contact us to upgrade
-                  </a>
-                )}
-              </div>
-            )}
-
-            {/* Members list */}
-            <div style={{ ...cardT, padding: isMobile ? "10px 10px" : "14px 16px", marginBottom:10 }}>
-              <div style={sectionTitleT}>Members</div>
-              {/* Mobile: one row per member instead of a table, so the role picker
-                  can be full size (16px — iOS zooms on smaller inputs). */}
-              {isMobile ? (
-                <div style={{ display:"flex", flexDirection:"column" }}>
-                  {orgMembers.map((m, i) => {
-                    const isMe = m.user_id === session.user.id;
-                    return (
-                      <div key={m.id} style={{ padding:"11px 2px", borderTop: i ? `1px solid ${theme.divider}` : "none" }}>
-                        <div style={{ display:"flex", alignItems:"center", gap:8, marginBottom: isOwner && !isMe ? 8 : 2 }}>
-                          <div style={{ flex:1, minWidth:0, fontSize:14, fontWeight:600, color: m.status === "pending" ? theme.mut : theme.ink, overflow:"hidden", textOverflow:"ellipsis", whiteSpace:"nowrap" }}>
-                            {m.invited_email || "—"}
-                          </div>
-                          <span style={{ flexShrink:0, borderRadius:6, padding:"2px 7px", fontSize:10.5, fontWeight:700,
-                            background: m.status === "active" ? theme.tintGreen : theme.tintAmber,
-                            color: m.status === "active" ? theme.onGreen : theme.amber }}>{m.status}</span>
-                        </div>
-                        {isOwner && !isMe ? (
-                          <div style={{ display:"flex", gap:8, alignItems:"center" }}>
-                            <select value={m.role} onChange={e => changeMemberRole(m, e.target.value)} aria-label="Role" style={{ ...sel, flex:1, padding:"8px 10px" }}>
-                              <option value="owner">Owner</option>
-                              <option value="member">Member</option>
-                              <option value="applicator">Applicator</option>
-                              <option value="viewer">Viewer</option>
-                            </select>
-                            <button onClick={() => removeMember(m)} aria-label={`Remove ${m.invited_email || "member"}`}
-                              style={{ flexShrink:0, background: theme.fill, border:"none", borderRadius:10, padding:"0 13px", minHeight:42, cursor:"pointer", color: theme.red, fontSize:13, fontWeight:700, fontFamily:"inherit" }}>Remove</button>
-                          </div>
-                        ) : (
-                          <div style={{ fontSize:12, color: theme.mut, textTransform:"capitalize" }}>{m.role}{isMe ? " · you" : ""}</div>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              ) : (
-              <table style={{ width:"100%", borderCollapse:"collapse", fontSize:12 }}>
-                <thead>
-                  <tr>
-                    {["Email","Role","Status", isOwner ? "Remove" : ""].filter(Boolean).map(h => (
-                      <th key={h} style={{ ...th, padding:"8px" }}>{h}</th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {orgMembers.map(m => (
-                    <tr key={m.id} style={{ borderBottom:`1px solid ${theme.divider}` }}>
-                      <td style={{ padding:"6px 8px", color: m.status === "pending" ? theme.mut : theme.ink }}>
-                        {m.invited_email || "—"}
-                      </td>
-                      <td style={{ padding:"6px 8px" }}>
-                        {isOwner && m.user_id !== session.user.id ? (
-                          <select value={m.role} onChange={e => changeMemberRole(m, e.target.value)} style={{ border:`1px solid ${theme.inputLine}`, borderRadius:7, fontSize:12, padding:"4px 6px", fontFamily:"inherit", background: theme.input, color: theme.ink }}>
-                            <option value="owner">Owner</option>
-                            <option value="member">Member</option>
-                            <option value="applicator">Applicator</option>
-                            <option value="viewer">Viewer</option>
-                          </select>
-                        ) : (
-                          <span style={{ fontWeight: m.user_id === session.user.id ? 700 : 400 }}>{m.role}</span>
-                        )}
-                      </td>
-                      <td style={{ padding:"6px 8px" }}>
-                        <span style={{
-                          background: m.status === "active" ? theme.tintGreen : theme.tintAmber,
-                          color: m.status === "active" ? theme.onGreen : theme.amber,
-                          borderRadius:4, padding:"2px 6px", fontSize:10, fontWeight:700
-                        }}>{m.status}</span>
-                      </td>
-                      {isOwner && (
-                        <td style={{ padding:"6px 8px" }}>
-                          {m.user_id !== session.user.id ? (
-                            <button onClick={() => removeMember(m)} style={{ background:"none", border:"none", cursor:"pointer", color: theme.red, fontSize:16 }}>×</button>
-                          ) : <span style={{ color: theme.mut, fontSize:12 }}>you</span>}
-                        </td>
-                      )}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-              )}
             </div>
 
-            {/* Invite form — owner only, Pro */}
-            {isOwner && proLock(
-              <div style={{ ...cardT, padding: isMobile ? "10px 12px" : "14px 18px" }}>
-                <div style={sectionTitleT}>Invite Someone</div>
-                <div style={{ ...noteT, marginBottom:12 }}>
-                  Enter their email below, then send them the app link. When they sign up, they will automatically join <strong>{currentOrg?.name}</strong> and see all shared data.
-                </div>
-                <div style={isMobile
-                  ? { display:"flex", flexDirection:"column", gap:10, alignItems:"stretch" }
-                  : { display:"flex", gap:8, flexWrap:"wrap", alignItems:"flex-end" }}>
-                  <div>
-                    <div style={labelT}>Email</div>
-                    <input
-                      type="email"
-                      placeholder="coworker@email.com"
-                      value={inviteEmail}
-                      onChange={e => setInviteEmail(e.target.value)}
-                      style={{ ...inp, width: isMobile ? "100%" : 200 }}
-                    />
-                  </div>
-                  <div>
-                    <div style={labelT}>Role</div>
-                    <select value={inviteRole} onChange={e => setInviteRole(e.target.value)}
-                      style={isMobile ? sel : { ...sel, width:"auto" }}>
-                      <option value="member">Member — can create tickets, read settings</option>
-                      <option value="applicator">Applicator — applicator view only</option>
-                      <option value="viewer">Viewer — read-only</option>
-                      <option value="owner">Owner — full access</option>
-                    </select>
-                  </div>
-                  <button
-                    onClick={async () => {
-                      const email = inviteEmail.trim().toLowerCase();
-                      if (!email) return;
-                      const { error } = await supabase.from("org_memberships").insert({
-                        org_id: currentOrg.id,
-                        invited_email: email,
-                        role: inviteRole,
-                        status: "pending",
-                        user_id: null,
-                      });
-                      if (error) showToast(error.message);
-                      else {
-                        showToast(`Invite saved for ${email}`, "success");
-                        setInviteEmail("");
-                        setOrgMembers(prev => [...prev, { id: Date.now(), org_id: currentOrg.id, invited_email: email, role: inviteRole, status: "pending", user_id: null }]);
-                      }
-                    }}
-                    disabled={!inviteEmail.trim()}
-                    style={addBtnT(!!inviteEmail.trim())}>
-                    Send Invite
-                  </button>
-                </div>
-                <div style={{ marginTop:12, background: theme.fill, borderRadius: isMobile ? 10 : 6, padding:"10px 12px", fontSize: isMobile ? 12 : 11, color: theme.ink2 }}>
-                  <strong>App link to share:</strong>{" "}
-                  <a href="https://boomlog.app" target="_blank" rel="noopener noreferrer" style={{ color: theme.onGreen }}>
-                    boomlog.app
-                  </a>
-                </div>
-              </div>
-            )}
-
-            {/* Reporting — the TDA report of every record is free; date ranges and CSV are Pro */}
-            <div style={{...cardT, padding: isMobile ? "10px 12px" : "14px 18px", marginTop:12}}>
-              <div style={sectionTitleT}>Reports</div>
-              {!isPro && (
-                <div style={{ ...noteT, marginBottom:8 }}>
-                  The TDA report of all your records is free. Date ranges and CSV export are Pro.
-                </div>
-              )}
-              {proLock(
-              <div style={{ display:"flex", alignItems:"center", gap:4, marginBottom:8 }}>
-                <input type="date" value={tdaFrom} onChange={e=>setTdaFrom(e.target.value)}
-                  style={isMobile ? { ...inp, padding:"8px 8px", flex:1, minWidth:0 } : { border:`1.5px solid ${theme.line}`, borderRadius:5, padding:"6px 6px", fontSize:13, fontFamily:"inherit", flex:1, minWidth:0 }}
-                  title="Report from date"/>
-                <span style={{ fontSize:12, color: theme.mut, flexShrink:0 }}>–</span>
-                <input type="date" value={tdaTo} onChange={e=>setTdaTo(e.target.value)}
-                  style={isMobile ? { ...inp, padding:"8px 8px", flex:1, minWidth:0 } : { border:`1.5px solid ${theme.line}`, borderRadius:5, padding:"6px 6px", fontSize:13, fontFamily:"inherit", flex:1, minWidth:0 }}
-                  title="Report to date"/>
-              </div>
-              )}
-              <div style={{ display:"flex", gap:8 }}>
-                <button onClick={() => isPro && downloadCSV(tickets, currentOrg?.name, isMetric, chemicals)} disabled={!tickets.length || !isPro}
-                  title={isPro ? undefined : "CSV export — Pro feature"} style={{
-                  ...softBtnT, flex:1, padding:"13px 0", fontSize:14, color: theme.ink, opacity: tickets.length && isPro ? 1 : 0.45,
-                  cursor: tickets.length && isPro ? "pointer" : "not-allowed",
-                }}>{isPro ? "CSV" : "🔒 CSV"}</button>
-                <button onClick={() => {
-                  // Free: every record. Pro: the chosen date range.
-                  const filtered = !isPro ? tickets : tickets.filter(t => {
-                    const fs = t.fieldSchedule || [];
-                    const appDate = fs.find(s => s.actualDateEnd)?.actualDateEnd
-                                 || fs.find(s => s.actualDateStart)?.actualDateStart;
-                    if (tdaFrom && appDate < tdaFrom) return false;
-                    if (tdaTo   && appDate > tdaTo)   return false;
-                    return true;
-                  });
-                  if (!filtered.length) return alert("No tickets in selected date range.");
-                  downloadTDAReport(filtered, currentOrg?.name, chemicals);
-                }} disabled={!tickets.length} style={{
-                  ...softBtnT, flex:1, padding:"13px 0", fontSize:14, background: tickets.length ? theme.header : theme.fill,
-                  color: tickets.length ? "#fff" : theme.mut, cursor: tickets.length ? "pointer" : "default",
-                }}>TDA Report</button>
-              </div>
-            </div>
-
+            <div style={{ height: isMobile ? 14 : 18 }} />
             {/* Danger Zone */}
             {isOwner && (
-              <div style={{ ...cardT, padding:"10px 12px", marginTop:12, border:`1.5px solid ${theme.red}` }}>
+              <div style={{ ...acctCardT, border:`1px solid ${theme.red}` }}>
                 <div style={{ ...sectionTitleT, color: theme.red, marginBottom:4 }}>⚠ Danger Zone</div>
                 <div style={{ fontSize:12, color: theme.red, marginBottom:14, fontWeight:600 }}>
                   These actions permanently delete data and cannot be undone.
@@ -9011,8 +9048,8 @@ export default function App() {
                   { key:"fields",    label:"Reset Field Library",    desc:"Deletes all fields and their boundaries for this org." },
                   { key:"chemicals", label:"Reset Chemical Library",  desc:"Deletes all chemicals for this org." },
                   { key:"account",   label:"Reset Entire Account",    desc:"Deletes all fields, chemicals, tickets, equipment, applicators, and pests for this org." },
-                ].map(({ key, label, desc }) => (
-                  <div key={key} style={{ marginBottom:12, paddingBottom:12, borderBottom: `1px solid ${theme.divider}` }}>
+                ].map(({ key, label, desc }, i, all) => (
+                  <div key={key} style={i === all.length - 1 ? undefined : { marginBottom:12, paddingBottom:12, borderBottom: `1px solid ${theme.divider}` }}>
                     <div style={{ display:"flex", justifyContent:"space-between", alignItems:"flex-start", gap:12, flexWrap: isMobile ? "nowrap" : "wrap" }}>
                       <div style={{ minWidth:0 }}>
                         <div style={{ fontWeight:700, fontSize: isMobile ? 14 : 13, color: theme.ink }}>{label}</div>
@@ -9055,7 +9092,6 @@ export default function App() {
                 ))}
               </div>
             )}
-            </div>
           </div>
         )}
 
