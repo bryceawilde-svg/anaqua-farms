@@ -20,7 +20,6 @@ import JSZip from "jszip";
 import * as shapefile from "shapefile";
 import { QRCodeSVG } from "qrcode.react";
 import { buildTheme, ACCENTS, DEFAULT_THEME } from "./utils/theme";
-import { trialDaysLeft, PRO_LOCKED_MSG } from "./utils/trial";
 import Landing from "./Landing";
 
 // ── Constants ──────────────────────────────────────────────────────────────────
@@ -2196,7 +2195,7 @@ export default function App() {
     if (!session) return;
     // Fast path: check for active membership without claiming first (saves one RPC round-trip for existing users)
     supabase.from("org_memberships")
-      .select("org_id, role, organizations(id, name, plan, trial_ends_at, features, unit_system, farm_zip, farm_lat, farm_lng, crops, timezone, posting_contacts)")
+      .select("org_id, role, organizations(id, name, plan, features, unit_system, farm_zip, farm_lat, farm_lng, crops, timezone, posting_contacts)")
       .eq("user_id", session.user.id)
       .eq("status", "active")
       .limit(1)
@@ -2209,7 +2208,7 @@ export default function App() {
           // No active org — claim pending invites (new user or invite recipient) then re-check
           await supabase.rpc("claim_pending_invites");
           const { data: claimed } = await supabase.from("org_memberships")
-            .select("org_id, role, organizations(id, name, plan, trial_ends_at, features, unit_system, farm_zip, farm_lat, farm_lng, crops, timezone, posting_contacts)")
+            .select("org_id, role, organizations(id, name, plan, features, unit_system, farm_zip, farm_lat, farm_lng, crops, timezone, posting_contacts)")
             .eq("user_id", session.user.id)
             .eq("status", "active")
             .limit(1)
@@ -2370,13 +2369,7 @@ export default function App() {
     showToast("Password updated.", "success");
   }
 
-  // isPro: may use the AI tools (paid Pro plan only; the ai-assistant function
-  // enforces the same rule). showPro: sees them — Pro farms, plus new farms during
-  // their preview, who see each tool locked.
   const isPro      = currentOrg?.plan === "pro";
-  const trialLeft  = isPro ? 0 : trialDaysLeft(currentOrg);
-  const showPro    = isPro || trialLeft > 0;
-  const proLocked  = () => showToast(PRO_LOCKED_MSG, "locked");
   const isOwner    = userRole === "owner";
   const isViewer   = userRole === "viewer" || userRole === "applicator";
   const isMetric   = currentOrg?.unit_system === "metric";
@@ -4112,7 +4105,7 @@ export default function App() {
           boxShadow:"0 4px 20px rgba(0,0,0,0.25)", display:"flex", alignItems:"center", gap:10,
           maxWidth:"90vw"
         }}>
-          <span>{toast.type === "error" ? "⚠" : toast.type === "locked" ? "🔒" : "✓"} {toast.message}</span>
+          <span>{toast.type === "error" ? "⚠" : "✓"} {toast.message}</span>
           <button onClick={() => setToast(null)} style={{ background:"none", border:"none", color:"#fff", cursor:"pointer", fontSize:18, lineHeight:1, padding:0, marginLeft:4 }}>×</button>
         </div>
       )}
@@ -4178,8 +4171,8 @@ export default function App() {
                   </svg>
                 </button>
               )}
-              {showPro && !isViewer && (
-                <button onClick={() => isPro ? setChatOpen(true) : proLocked()} aria-label={isPro ? "Open advisor chat" : "Advisor chat (Pro, locked)"} title={isPro ? "Application Sector Advisor" : "Application Sector Advisor — Pro"}
+              {isPro && !isViewer && (
+                <button onClick={() => setChatOpen(true)} aria-label="Open advisor chat" title="Application Sector Advisor"
                   style={{ background:"rgba(255,255,255,0.14)", border:"none", color:"#fff", width:40, height:40, borderRadius:12,
                     cursor:"pointer", display:"flex", alignItems:"center", justifyContent:"center", flexShrink:0 }}>
                   <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -4291,14 +4284,14 @@ export default function App() {
           </svg>
           Help
         </button>
-        {showPro && !isViewer && (
-          <button onClick={() => isPro ? setChatOpen(o => !o) : proLocked()} title={isPro ? "Application Sector Advisor" : "Application Sector Advisor — Pro"} aria-label={isPro ? "Open advisor chat" : "Advisor chat (Pro, locked)"}
+        {isPro && !isViewer && (
+          <button onClick={() => setChatOpen(o => !o)} title="Application Sector Advisor" aria-label="Open advisor chat"
             style={{ display:"flex", alignItems:"center", gap:7, background: chatOpen ? theme.tintGreen : theme.fill, color: chatOpen ? theme.onGreen : theme.ink2,
               border:`1px solid ${theme.line}`, borderRadius:11, padding:"10px 14px", fontSize:13.5, fontWeight:700, cursor:"pointer", fontFamily:"inherit", whiteSpace:"nowrap" }}>
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <path d="M21 12a8 8 0 0 1-11.6 7.1L4 20.5l1.4-4.9A8 8 0 1 1 21 12z" />
             </svg>
-            Advisor{!isPro && " 🔒"}
+            Advisor
           </button>
         )}
         {view === "form" ? (
@@ -4589,12 +4582,11 @@ export default function App() {
                     ))}
                   </div>
                 )}
-                {!isMobile && (form.targetPest||[]).length > 0 && showPro && (
+                {!isMobile && (form.targetPest||[]).length > 0 && isPro && (
                   <div style={{ marginTop:12 }}>
                     <button
                       disabled={aiSuggestLoading}
                       onClick={async () => {
-                        if (!isPro) { proLocked(); return; }
                         setAiSuggestLoading(true);
                         setAiSuggestions([]);
                         try {
@@ -4618,7 +4610,7 @@ export default function App() {
                         padding:"8px 14px", cursor: aiSuggestLoading ? "default" : "pointer",
                         fontSize:12.5, fontWeight:700, fontFamily:"inherit",
                       }}
-                    >{aiSuggestLoading ? "Suggesting…" : isPro ? "✦ Suggest chemicals" : "✦ Suggest chemicals 🔒"}</button>
+                    >{aiSuggestLoading ? "Suggesting…" : "✦ Suggest chemicals"}</button>
                     {aiSuggestions.length > 0 && (
                       <div style={{ marginTop:8, display:"flex", flexWrap:"wrap", gap:6 }}>
                         {aiSuggestions.map(s => {
@@ -7627,7 +7619,7 @@ export default function App() {
                     {scanLabelLoading ? "⏳ Scanning…" : "📷 Scan Label"}
                   </button>
                 ) : (
-                  <button onClick={proLocked} aria-disabled="true" title="Pro feature"
+                  <button disabled title="Pro feature"
                     style={{ background: theme.fill, color: theme.mut, border:"none", borderRadius:10,
                       padding:"8px 14px", cursor:"not-allowed", fontSize:13, fontWeight:700, fontFamily:"inherit" }}>
                     📷 Scan Label 🔒
@@ -7732,7 +7724,7 @@ export default function App() {
                       {scanLabelLoading ? "⏳ Scanning…" : "📷 Scan label to fill in fields"}
                     </button>
                   ) : (
-                    <button onClick={proLocked} aria-disabled="true" title="Pro feature" style={{
+                    <button disabled title="Pro feature" style={{
                       width:"100%", background: theme.fill, color: theme.mut, border:"none", borderRadius:12,
                       padding:12, cursor:"not-allowed", fontSize:14, fontWeight:700, marginBottom:16,
                     }}>📷 Scan label to fill in fields 🔒</button>
@@ -8588,9 +8580,7 @@ export default function App() {
                 <div>
                   <div style={{ ...sectionTitleT, marginBottom:2 }}>Organization Plan</div>
                   <div style={{ fontSize: isMobile ? 12 : 11, color: theme.mut }}>
-                    {currentOrg?.plan === "pro" ? "⭐ Pro — all members have Pro access"
-                      : trialLeft > 0 ? `Pro preview — ${trialLeft} day${trialLeft === 1 ? "" : "s"} left. The AI tools are shown but locked; upgrade to turn them on.`
-                      : "Basic — upgrade to give all members Pro access"}
+                    {currentOrg?.plan === "pro" ? "⭐ Pro — all members have Pro access" : "Basic — upgrade to give all members Pro access"}
                   </div>
                 </div>
                 {/* Plan changes are server-side only (Stripe webhook). Until Stripe is
