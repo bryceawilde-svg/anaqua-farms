@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from "react";
+import React, { useState, useRef, useEffect, useCallback } from "react";
 import { supabase, SUPABASE_URL } from "./supabaseClient";
 import { fmtAcres, fmtAcresShort, fmtTankVol, fmtGpa, fmtTemp, fmtWindSpeed, areaLabel, tankLabel, sprayRateLabel, windSpeedLabel, tempLabel, AC_TO_HA, GAL_TO_L, LB_TO_KG } from "./utils/units";
 import { parseCSV, csvCell } from "./utils/csv";
@@ -2062,7 +2062,7 @@ export default function App() {
   // Mobile status badge (import review: auto / suggested / new / add / replace …).
   const badgeT = (bg, fg) => ({ background:bg, color:fg, borderRadius:6, padding:"2px 8px", fontSize:11, fontWeight:700, whiteSpace:"nowrap" });
   // Mobile 32px delete (×) button on library cards; theme red so it reads in dark mode.
-  const delBtnT = { width:32, height:32, borderRadius:9, background: theme.fill, border:"none", cursor:"pointer", color: theme.red,
+  const delBtnT = { width:38, height:38, borderRadius:9, background: theme.fill, border:"none", cursor:"pointer", color: theme.red,
     fontSize:18, lineHeight:1, display:"flex", alignItems:"center", justifyContent:"center", flexShrink:0 };
   // Mobile primary "+ Add" button beside an input.
   const addBtnT = (enabled = true) => ({
@@ -2143,6 +2143,12 @@ export default function App() {
   const [pendingSplits, setPendingSplits] = useState([]);
   const [fieldSearch,     setFieldSearch]     = useState("");
   const [fieldCropFilter, setFieldCropFilter] = useState("");
+  // Field Library: name search, and the crop-season panel folded away on phones
+  // so a long field list starts near the top of the screen.
+  const [libFieldSearch,  setLibFieldSearch]  = useState("");
+  const [seasonsOpen,     setSeasonsOpen]     = useState(false);
+  const libFieldMatch = f => (!fieldCropFilter || f.crop === fieldCropFilter)
+    && (!libFieldSearch.trim() || (f.name || "").toLowerCase().includes(libFieldSearch.trim().toLowerCase()));
   const [showDrop,    setShowDrop]    = useState(false);
   // Filter button above the field picker: narrows the list and map by crop, season,
   // product sprayed and whether a field is already on an open ticket.
@@ -2179,7 +2185,33 @@ export default function App() {
   const compatDebounceRef      = useRef(null);
   const cropSafetyDebounceRef  = useRef(null);
   const adjuvantDebounceRef    = useRef(null);
-  const headerRef              = useRef(null);
+  // Phone header height, for the page's top padding. Measured through a callback
+  // ref so it starts the moment the header mounts — the app's first render is the
+  // loading screen, and an effect that ran then never saw the header and left the
+  // 74px guess in place, so the top of each screen sat under the header.
+  const headerStopRef          = useRef(null);
+  const headerRef = useCallback((el) => {
+    headerStopRef.current?.();
+    headerStopRef.current = null;
+    if (!el) return;
+    const measure = () => setHeaderH(el.offsetHeight);
+    measure();
+    // iOS home-screen app: env(safe-area-inset-top) can resolve after the first
+    // layout, which grows the padding but not the content box — watch the border box.
+    let ro;
+    if (typeof ResizeObserver !== "undefined") {
+      ro = new ResizeObserver(measure);
+      try { ro.observe(el, { box: "border-box" }); } catch { ro.observe(el); }
+    }
+    window.addEventListener("resize", measure);
+    window.addEventListener("orientationchange", measure);
+    const late = setTimeout(measure, 400);
+    headerStopRef.current = () => {
+      ro?.disconnect(); clearTimeout(late);
+      window.removeEventListener("resize", measure);
+      window.removeEventListener("orientationchange", measure);
+    };
+  }, []);
   const [headerH, setHeaderH]  = useState(74);
   // The cab fills this slot with the open ticket's header instead of "Cab".
   const [cabHeaderEl,  setCabHeaderEl]  = useState(null);
@@ -2194,31 +2226,6 @@ export default function App() {
   const [chatLoading,  setChatLoading]  = useState(false);
   const chatBottomRef = useRef(null);
 
-  // The cab's ticket header lives in this bar, so its height changes with the
-  // ticket — watch the element rather than re-measuring on view changes alone.
-  useEffect(() => {
-    const el = headerRef.current;
-    if (!isMobile || !el) return;
-    const measure = () => setHeaderH(el.offsetHeight);
-    measure();
-    // iOS home-screen app: env(safe-area-inset-top) can resolve after the first
-    // layout, which grows the header's padding but not its content box. Watch the
-    // border box and re-measure on resize/rotation, or the page top (Sign out on
-    // Account) sits under the header until you overscroll.
-    window.addEventListener("resize", measure);
-    window.addEventListener("orientationchange", measure);
-    const late = setTimeout(measure, 400);
-    let ro;
-    if (typeof ResizeObserver !== "undefined") {
-      ro = new ResizeObserver(measure);
-      try { ro.observe(el, { box: "border-box" }); } catch { ro.observe(el); }
-    }
-    return () => {
-      ro?.disconnect(); clearTimeout(late);
-      window.removeEventListener("resize", measure);
-      window.removeEventListener("orientationchange", measure);
-    };
-  }, [view, libTab, isMobile, cabDetailOpen]);
 
   // Mobile: start each tab (and Library sub-tab) at the top. Otherwise the previous
   // tab's scroll position carries over and the new page opens partway down, with its
@@ -4299,8 +4306,8 @@ export default function App() {
             <div style={{ display:"flex", gap:6, width:"100%", marginTop:12 }}>
               {[["log","Tickets"],["scouting","Scouting"]].map(([v,l]) => (
                 <button key={v} onClick={() => setView(v)} style={{
-                  flex:1, padding:"7px 0", border:"none", borderRadius:9, cursor:"pointer",
-                  fontSize:12.5, fontWeight:700,
+                  flex:1, padding:"10px 0", border:"none", borderRadius:10, cursor:"pointer",
+                  fontSize:13.5, fontWeight:700, fontFamily:"inherit",
                   background: view === v ? "rgba(255,255,255,0.95)" : "rgba(255,255,255,0.14)",
                   color:      view === v ? theme.header           : "#fff",
                 }}>{l}</button>
@@ -4316,8 +4323,8 @@ export default function App() {
                   : view === "equipMgr" && libTab === tab;
                 return (
                   <button key={tab} onClick={() => { setView(v); setLibTab(tab); }} style={{
-                    flex:1, padding:"7px 0", border:"none", borderRadius:9, cursor:"pointer",
-                    fontSize:12.5, fontWeight:700,
+                    flex:1, padding:"10px 0", border:"none", borderRadius:10, cursor:"pointer",
+                    fontSize:13.5, fontWeight:700, fontFamily:"inherit",
                     background: active ? "rgba(255,255,255,0.95)" : "rgba(255,255,255,0.14)",
                     color:      active ? theme.header           : "#fff",
                   }}>{l}</button>
@@ -5854,8 +5861,8 @@ export default function App() {
                           disabled={!isPro}
                           onClick={() => { if (isPro) toggleTeamView(t.id, t.team_view); }}
                           style={{
-                            width:"100%", padding:9, borderRadius:11, border:"none", cursor: isPro ? "pointer" : "not-allowed", opacity: isPro ? 1 : 0.4,
-                            marginBottom:9, fontSize:13, fontWeight:700,
+                            width:"100%", padding:12, borderRadius:11, border:"none", cursor: isPro ? "pointer" : "not-allowed", opacity: isPro ? 1 : 0.4,
+                            marginBottom:9, fontSize:14, fontWeight:700,
                             background: t.team_view ? theme.tintGreen : theme.header,
                             color: t.team_view ? theme.onGreen : "#fff",
                           }}
@@ -7162,9 +7169,24 @@ export default function App() {
                 { key: "post_harvest",label: "Post-Harvest" },
               ];
               return (
-                <div style={{...cardT, padding: isMobile ? "10px 10px" : "18px 20px"}}>
-                  <div style={sectionTitleT}>Crop Season Status</div>
-                  <div style={{ ...noteT, marginBottom:12 }}>
+                <div style={{...cardT, padding: isMobile ? "12px 14px" : "18px 20px"}}>
+                  {isMobile ? (
+                    <button onClick={() => setSeasonsOpen(o => !o)} aria-expanded={seasonsOpen} style={{
+                      width:"100%", display:"flex", alignItems:"center", justifyContent:"space-between", gap:10,
+                      background:"none", border:"none", padding:0, cursor:"pointer", fontFamily:"inherit", textAlign:"left" }}>
+                      <span style={{ minWidth:0 }}>
+                        <span style={{ ...sectionTitleT, display:"block", marginBottom:2 }}>Crop Season Status</span>
+                        <span style={{ display:"block", fontSize:12.5, color: theme.mut, whiteSpace:"nowrap", overflow:"hidden", textOverflow:"ellipsis" }}>
+                          {crops.map(c => `${c}: ${SEASONS.find(s => s.key === (cropSeasons[c] || "in_season")).label}`).join(" · ")}
+                        </span>
+                      </span>
+                      <span aria-hidden="true" style={{ color: theme.mut, fontSize:20, lineHeight:1, transform: seasonsOpen ? "rotate(90deg)" : "none", transition:"transform 0.15s" }}>›</span>
+                    </button>
+                  ) : (
+                    <div style={sectionTitleT}>Crop Season Status</div>
+                  )}
+                  {(!isMobile || seasonsOpen) && (<>
+                  <div style={{ ...noteT, margin: isMobile ? "12px 0" : "0 0 12px" }}>
                     Set the current growing stage for each crop. Pre-Season and Post-Harvest suppress crop safety warnings for chemicals used to manage volunteer plants.
                   </div>
                   <div style={{ display:"flex", flexDirection:"column", gap: isMobile ? 12 : 8 }}>
@@ -7182,7 +7204,7 @@ export default function App() {
                                 const active = current === s.key;
                                 return (
                                   <button key={s.key} onClick={() => updateCropSeason(crop, s.key)} style={{
-                                    flex:1, padding:"8px 0", border:"none", borderRadius:8, cursor:"pointer", fontSize:12.5, fontWeight:700, fontFamily:"inherit",
+                                    flex:1, padding:"11px 0", border:"none", borderRadius:8, cursor:"pointer", fontSize:13, fontWeight:700, fontFamily:"inherit",
                                     background: active ? tone[s.key][0] : "transparent", color: active ? tone[s.key][1] : theme.mut,
                                     boxShadow: active ? `inset 0 0 0 1.5px ${tone[s.key][1]}` : "none",
                                   }}>{s.label}</button>
@@ -7216,6 +7238,7 @@ export default function App() {
                       );
                     })}
                   </div>
+                  </>)}
                 </div>
               );
             })()}
@@ -7257,6 +7280,16 @@ export default function App() {
                   </div>
                 );
               })()}
+              {fieldLibrary.length > 8 && (
+                <div style={{ position:"relative", marginBottom:10 }}>
+                  <input type="search" value={libFieldSearch} onChange={e => setLibFieldSearch(e.target.value)}
+                    placeholder={`Search ${fieldLibrary.length} fields…`} aria-label="Search fields"
+                    style={{ ...inp, width:"100%", boxSizing:"border-box", fontSize:16 }} />
+                  {libFieldSearch && fieldLibrary.filter(libFieldMatch).length === 0 && (
+                    <div style={{ ...noteT, marginTop:8 }}>No fields match “{libFieldSearch}”.</div>
+                  )}
+                </div>
+              )}
               {/* Merge controls */}
               {isOwner && fieldMergeMode && fieldMergeIds.size >= 2 && (
                 <div style={{ background: theme.tintBlue, border:`1.5px solid ${theme.blue}`, borderRadius:14, padding:"12px 13px", marginBottom:10 }}>
@@ -7321,7 +7354,7 @@ export default function App() {
 
               {isMobile ? (
                 <div style={{ display:"flex", flexDirection:"column", gap:9 }}>
-                  {fieldLibrary.filter(f => !fieldCropFilter || f.crop === fieldCropFilter).map(f => {
+                  {fieldLibrary.filter(libFieldMatch).map(f => {
                     const isEditing = editingFieldId === f.id;
                     const editCrop = editFieldDraft.crop || "";
                     const editTraits = editFieldDraft.traits || [];
@@ -7414,12 +7447,12 @@ export default function App() {
                           {!merging && <div style={{ display:"flex", gap:6 }}>
                             {!isViewer && (
                               <button onClick={() => setDriftFieldId(driftFieldId === f.id ? null : f.id)} aria-label={`Drift risks for ${f.name}`} title="Drift risks"
-                                style={{ height:32, borderRadius:9, background: driftFieldId === f.id ? theme.tintAmber : theme.fill, border:"none", cursor:"pointer",
-                                  color: driftFieldId === f.id ? theme.amber : theme.ink2, fontSize:12, fontWeight:800, padding:"0 9px", fontFamily:"inherit" }}>Drift</button>
+                                style={{ height:38, borderRadius:9, background: driftFieldId === f.id ? theme.tintAmber : theme.fill, border:"none", cursor:"pointer",
+                                  color: driftFieldId === f.id ? theme.amber : theme.ink2, fontSize:12.5, fontWeight:800, padding:"0 11px", fontFamily:"inherit" }}>Drift</button>
                             )}
                             <button onClick={() => { setEditingFieldId(f.id); setEditFieldDraft({...f, traits: f.traits||[]}); }} aria-label={`Edit ${f.name}`}
-                              style={{ width:32, height:32, borderRadius:9, background: theme.fill, border:"none", cursor:"pointer", color: theme.ink2, display:"flex", alignItems:"center", justifyContent:"center" }}>
-                              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4z" /><path d="M14 6l4 4" /></svg>
+                              style={{ width:38, height:38, borderRadius:9, background: theme.fill, border:"none", cursor:"pointer", color: theme.ink2, display:"flex", alignItems:"center", justifyContent:"center" }}>
+                              <svg width="16" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4z" /><path d="M14 6l4 4" /></svg>
                             </button>
                             <button onClick={() => deleteField(f.id)} aria-label={`Delete ${f.name}`} style={delBtnT}>×</button>
                           </div>}
@@ -7443,7 +7476,7 @@ export default function App() {
                     </tr>
                   </thead>
                   <tbody>
-                    {fieldLibrary.filter(f => !fieldCropFilter || f.crop === fieldCropFilter).map(f => {
+                    {fieldLibrary.filter(libFieldMatch).map(f => {
                       const isEditing = editingFieldId === f.id;
                       if (isEditing) {
                         const editCrop = editFieldDraft.crop || "";
@@ -8147,8 +8180,8 @@ export default function App() {
                         {isOwner && (
                           <div style={{ display:"flex", flexDirection:"column", gap:6, marginLeft:2, flexShrink:0 }}>
                             <button onClick={() => { setEditingChemId(c.id); setEditChemDraft({...c, containerSize: c.containerSize ?? ""}); }} aria-label={`Edit ${c.name}`}
-                              style={{ width:32, height:32, borderRadius:9, background: theme.fill, border:"none", cursor:"pointer", color: theme.ink2, display:"flex", alignItems:"center", justifyContent:"center" }}>
-                              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4z" /><path d="M14 6l4 4" /></svg>
+                              style={{ width:38, height:38, borderRadius:9, background: theme.fill, border:"none", cursor:"pointer", color: theme.ink2, display:"flex", alignItems:"center", justifyContent:"center" }}>
+                              <svg width="16" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4z" /><path d="M14 6l4 4" /></svg>
                             </button>
                             <button onClick={() => deleteChem(c.id)} aria-label={`Delete ${c.name}`} style={delBtnT}>×</button>
                           </div>
@@ -8908,7 +8941,7 @@ export default function App() {
                     <select
                       value={tzDraft || currentOrg?.timezone || BROWSER_TZ}
                       onChange={e => setTzDraft(e.target.value)}
-                      style={{ ...inp, flex:"1 1 180px", minWidth:0, fontSize:13, padding:"8px 10px" }}
+                      style={{ ...inp, flex:"1 1 180px", minWidth:0, fontSize: isMobile ? 16 : 13, padding:"8px 10px" }}
                     >
                       {TIMEZONES.map(tz => <option key={tz} value={tz}>{tz}</option>)}
                     </select>
@@ -8926,7 +8959,7 @@ export default function App() {
                   <div style={{ flex:"1 1 130px", minWidth:0 }}>
                     <label style={{ ...labelT, marginBottom:5 }}>Show the last</label>
                     <select value={reiWindowDays} onChange={e => setReiWindowDays(Number(e.target.value))}
-                      style={{ ...inp, fontSize:13, padding:"8px 10px" }}>
+                      style={{ ...inp, fontSize: isMobile ? 16 : 13, padding:"8px 10px" }}>
                       {[7, 14, 30, 60, 90].map(d => <option key={d} value={d}>{d} days</option>)}
                     </select>
                   </div>

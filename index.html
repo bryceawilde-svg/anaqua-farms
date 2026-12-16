@@ -2,7 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover" />
 
     <!-- iOS PWA (Safari requires these separately; manifest handles Android/Chrome) -->
     <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -34,6 +34,14 @@
     <link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600;700;800&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
 
     <title>BoomLog — Spray Application Records for Row-Crop Farms</title>
+    <style>
+      /* Phones: no rubber-band bounce of the whole page (the fixed header and
+         bottom bar stay put while the page slides under them), and nothing can
+         push the page sideways. maximum-scale above stops iOS zooming in when a
+         box is tapped, which also left the page sliding left and right. */
+      html, body { overscroll-behavior: none; }
+      body { margin: 0; overflow-x: clip; -webkit-text-size-adjust: 100%; -webkit-tap-highlight-color: transparent; }
+    </style>
   </head>
   <body>
     <div id="root">
