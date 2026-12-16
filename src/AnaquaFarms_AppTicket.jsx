@@ -2243,6 +2243,7 @@ export default function App() {
   const [aiCropSafety,        setAiCropSafety]        = useState(null);
   const [aiCropSafetyLoading, setAiCropSafetyLoading] = useState(false);
   const [aiAdjuvants,         setAiAdjuvants]         = useState(null);
+  const [aiNotesOpen,         setAiNotesOpen]         = useState(false);
   const [aiAdjuvantsLoading,  setAiAdjuvantsLoading]  = useState(false);
   const [chatOpen,     setChatOpen]     = useState(false);
   const [chatMessages, setChatMessages] = useState([]);
@@ -5444,6 +5445,36 @@ export default function App() {
                   ))}
                 </div>
               )}
+              {/* AI notes on the mix (tank-mix advisory, crop trait warnings, adjuvant ideas)
+                  fold into one fixed-height bar, so results arriving or changing don't shift
+                  the page. Tap to open the details. */}
+              {isPro && form.chemRows.some(r => r.chemId) && (() => {
+                const nMix  = aiCompatWarning?.warnings?.length || 0;
+                const nCrop = aiCropSafety?.violations?.length || 0;
+                const nAdj  = aiAdjuvants?.adjuvants?.length || 0;
+                const loading = aiCompatLoading || aiCropSafetyLoading || aiAdjuvantsLoading;
+                const parts = [
+                  nCrop && { t: `🚫 ${nCrop} crop warning${nCrop > 1 ? "s" : ""}`, c: theme.red },
+                  nMix  && { t: `⚠ ${nMix} mix note${nMix > 1 ? "s" : ""}`, c: theme.amber },
+                  nAdj  && { t: `${nAdj} adjuvant idea${nAdj > 1 ? "s" : ""}`, c: theme.onGreen },
+                ].filter(Boolean);
+                const has = parts.length > 0;
+                return (
+                  <div style={{ marginTop:10 }}>
+                    <button type="button" onClick={() => has && setAiNotesOpen(o => !o)}
+                      style={{ width:"100%", height:44, display:"flex", alignItems:"center", gap:8, padding:"0 12px", borderRadius:12,
+                        border:`1.5px solid ${nCrop ? theme.red : theme.line}`, background: nCrop ? theme.tintRed : theme.fill,
+                        cursor: has ? "pointer" : "default", fontFamily:"inherit", fontSize:12.5, textAlign:"left", boxSizing:"border-box" }}>
+                      <span style={{ fontWeight:800, color: theme.ink2, flexShrink:0 }}>✨ AI check</span>
+                      <span style={{ flex:1, minWidth:0, whiteSpace:"nowrap", overflow:"hidden", textOverflow:"ellipsis", fontWeight:700 }}>
+                        {has
+                          ? parts.map((x, i) => <span key={i} style={{ color: x.c }}>{i ? " · " : ""}{x.t}</span>)
+                          : <span style={{ color: theme.mut, fontWeight:600 }}>{loading ? "Checking the mix…" : "Nothing to flag"}</span>}
+                      </span>
+                      {has && <span style={{ color: theme.mut, fontSize:13, flexShrink:0 }}>{aiNotesOpen ? "▲" : "▼"}</span>}
+                    </button>
+                    {has && aiNotesOpen && (
+                      <div>
               {/* Compatibility warning */}
               {!aiCompatLoading && aiCompatWarning?.warnings?.length > 0 && (
                 <div style={{ background: theme.tintAmber, borderRadius:12, padding:"10px 13px", marginTop:10 }}>
@@ -5558,6 +5589,11 @@ export default function App() {
                   </div>
                 </div>
               )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
             </div>
 
 
