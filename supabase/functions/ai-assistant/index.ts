@@ -163,9 +163,8 @@ Deno.serve(async (req) => {
   const { action, ...payload } = body as { action: string; [key: string]: unknown };
 
   // Every AI action is a Pro feature: the caller must be signed in and an active
-  // member of an organization whose plan is pro. A Pro preview (trial_ends_at) only
-  // shows the tools in the app; it never unlocks them here. organizations.plan is
-  // server-only, so reading it with the caller's own login can't be spoofed.
+  // member of an organization whose plan is pro. organizations.plan is server-only,
+  // so reading it with the caller's own login can't be spoofed.
   const authed = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_ANON_KEY")!, {
     global: { headers: { Authorization: req.headers.get("Authorization") ?? "" } },
     auth: { persistSession: false },
