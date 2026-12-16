@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ACCEPT, isImage, isPdf, signedUrls, uploadAttachment } from "./utils/attachments";
+import { ACCEPT, isImage, isPdf, knownUrls, signedUrls, uploadAttachment } from "./utils/attachments";
 
 // Photos and files on a ticket or scouting observation.
 //   <AttachmentPicker> — "Take photo" / "Add photo or map", thumbnails, remove.
@@ -16,19 +16,21 @@ const fmtTaken = (s) => {
 };
 
 function useUrls(items) {
-  const [urls, setUrls] = useState({});
+  const paths = items.flatMap(a => [a.thumbPath, a.path]).filter(Boolean);
+  const [fetched, setFetched] = useState({});
   const key = items.map(a => a.path).join("|");
   useEffect(() => {
     let live = true;
-    const paths = items.flatMap(a => [a.thumbPath, a.path]).filter(Boolean);
-    if (!paths.length) return;
-    signedUrls(paths).then(u => { if (live) setUrls(u); }).catch(() => {});
+    if (!paths.length || paths.every(p => knownUrls([p])[p])) return;
+    signedUrls(paths).then(u => { if (live) setFetched(u); }).catch(() => {});
     return () => { live = false; };
   }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
-  return urls;
+  // What this device already knows (pictures just taken, remembered addresses) shows on
+  // the first frame; anything else arrives from the fetch above.
+  return { ...fetched, ...knownUrls(paths) };
 }
 
-function Tile({ a, url, theme, size, onOpen, onRemove, busy }) {
+function Tile({ a, url, theme, size, onOpen, onRemove, busy, preview }) {
   const label = isPdf(a) ? "PDF" : /tiff/.test(a.type || "") ? "TIFF" : "FILE";
   return (
     <div style={{ position: "relative", width: size, height: size, flex: "0 0 auto" }}>
@@ -36,9 +38,14 @@ function Tile({ a, url, theme, size, onOpen, onRemove, busy }) {
         style={{ width: "100%", height: "100%", padding: 0, border: `1px solid ${theme.line}`, borderRadius: 10, overflow: "hidden",
           background: theme.fill, cursor: busy ? "default" : "pointer", display: "flex", alignItems: "center", justifyContent: "center" }}>
         {busy ? (
-          <span style={{ fontSize: 11, color: theme.mut, fontWeight: 700 }}>Uploading…</span>
+          preview ? (
+            <span style={{ position: "relative", width: "100%", height: "100%", display: "block" }}>
+              <img src={preview} alt="" style={{ width: "100%", height: "100%", objectFit: "cover", display: "block", opacity: 0.55 }} />
+              <span style={{ position: "absolute", left: 0, right: 0, bottom: 0, background: "rgba(0,0,0,0.55)", color: "#fff", fontSize: 10, fontWeight: 800, padding: "3px 0" }}>Uploading…</span>
+            </span>
+          ) : <span style={{ fontSize: 11, color: theme.mut, fontWeight: 700 }}>Uploading…</span>
         ) : isImage(a) && url ? (
-          <img src={url} alt={a.name} style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
+          <img src={url} alt={a.name} loading="lazy" decoding="async" style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
         ) : (
           <span style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 3, padding: 4 }}>
             <span style={{ fontSize: 12, fontWeight: 800, color: theme.onGreen }}>{label}</span>
@@ -58,7 +65,8 @@ function Tile({ a, url, theme, size, onOpen, onRemove, busy }) {
   );
 }
 
-function Viewer({ a, url, onClose }) {
+function Viewer({ a, url, thumbUrl, onClose }) {
+  const [fullLoaded, setFullLoaded] = useState(false);
   useEffect(() => {
     const onKey = (e) => { if (e.key === "Escape") onClose(); };
     window.addEventListener("keydown", onKey);
@@ -77,8 +85,16 @@ function Viewer({ a, url, onClose }) {
         <button type="button" onClick={onClose} aria-label="Close" style={{ ...link, border: "none", cursor: "pointer", fontSize: 18, padding: "4px 12px" }}>×</button>
       </div>
       <div style={{ flex: 1, minHeight: 0, display: "flex", alignItems: "center", justifyContent: "center", padding: 8 }}>
-        {isImage(a) && url ? (
-          <img src={url} alt={a.name} onClick={e => e.stopPropagation()} style={{ maxWidth: "100%", maxHeight: "100%", objectFit: "contain" }} />
+        {isImage(a) && (url || thumbUrl) ? (
+          // The small copy shows at once (it's already on the phone); the full one replaces it when it arrives.
+          <span onClick={e => e.stopPropagation()} style={{ position: "relative", display: "flex", alignItems: "center", justifyContent: "center", width: "100%", height: "100%" }}>
+            {thumbUrl && !fullLoaded && (
+              <img src={thumbUrl} alt="" style={{ position: "absolute", maxWidth: "100%", maxHeight: "100%", width: a.width ? "100%" : undefined, height: a.width ? "100%" : undefined, objectFit: "contain", filter: "blur(1px)" }} />
+            )}
+            {url && <img src={url} alt={a.name} onLoad={() => setFullLoaded(true)} decoding="async"
+              style={{ position: "relative", maxWidth: "100%", maxHeight: "100%", objectFit: "contain", opacity: fullLoaded || !thumbUrl ? 1 : 0 }} />}
+            {thumbUrl && !fullLoaded && <span style={{ position: "absolute", bottom: 10, color: "#fff", fontSize: 12, fontWeight: 700, opacity: 0.8 }}>Loading full size…</span>}
+          </span>
         ) : isPdf(a) && url ? (
           <iframe title={a.name} src={url} onClick={e => e.stopPropagation()} style={{ width: "100%", height: "100%", border: "none", background: "#fff", borderRadius: 8 }} />
         ) : (
@@ -105,9 +121,9 @@ export function AttachmentStrip({ items, theme, size = 72, onRemove, pending = [
           <Tile key={a.path} a={a} theme={theme} size={size} url={urls[a.thumbPath] || urls[a.path]}
             onOpen={() => setOpen(a)} onRemove={onRemove ? () => onRemove(i) : null} />
         ))}
-        {pending.map(p => <Tile key={p.key} a={{ name: p.name }} theme={theme} size={size} busy />)}
+        {pending.map(p => <Tile key={p.key} a={{ name: p.name }} theme={theme} size={size} busy preview={p.preview} />)}
       </div>
-      {open && <Viewer a={open} url={urls[open.path]} onClose={() => setOpen(null)} />}
+      {open && <Viewer a={open} url={urls[open.path]} thumbUrl={open.thumbPath ? urls[open.thumbPath] : null} onClose={() => setOpen(null)} />}
     </>
   );
 }
@@ -133,9 +149,11 @@ export function AttachmentPicker({ value, onChange, orgId, kind, theme, isMobile
       showToast?.("No signal — photos need signal to upload. Try again when you have signal.");
       return;
     }
-    const jobs = picked.map((f, i) => ({ key: `${Date.now()}-${i}`, name: f.name || "photo", file: f }));
+    // The picture shows straight away, dimmed, while it uploads.
+    const jobs = picked.map((f, i) => ({ key: `${Date.now()}-${i}`, name: f.name || "photo", file: f,
+      preview: /^image\/(jpeg|png|webp|gif)$/.test(f.type) ? URL.createObjectURL(f) : null }));
     setPending(p => [...p, ...jobs]);
-    for (const job of jobs) {
+    const one = async (job) => {
       try {
         const entry = await uploadAttachment(job.file, { orgId, kind });
         onChange([...listRef.current, entry]);
@@ -144,8 +162,12 @@ export function AttachmentPicker({ value, onChange, orgId, kind, theme, isMobile
         showToast?.(`Couldn't upload ${job.name}: ${e?.message || "unknown error"}`);
       } finally {
         setPending(p => p.filter(x => x.key !== job.key));
+        if (job.preview) URL.revokeObjectURL(job.preview);
       }
-    }
+    };
+    // Two at a time: faster than one by one, without choking a weak signal.
+    const queue = [...jobs];
+    await Promise.all([0, 1].map(async () => { while (queue.length) await one(queue.shift()); }));
   };
 
   const btn = {

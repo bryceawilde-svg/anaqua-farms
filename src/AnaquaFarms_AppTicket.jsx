@@ -6,6 +6,8 @@ import FieldMapPicker from "./FieldMapPicker";
 import FieldFilter from "./FieldFilter";
 import { AttachmentPicker, AttachmentStrip } from "./Attachments";
 import { attachmentList } from "./utils/attachments";
+import { avoidWinds, hazardLine, splitByWind, groupByWind, windList } from "./utils/drift";
+import { DriftEditor, DriftBadge } from "./DriftRisks";
 import { EMPTY_FIELD_FILTERS, makeFieldFilter, countFieldFilters, lastSprayedByField, sprayedDaysAgo, lastProductByField, daysAgo } from "./fieldFilters";
 import BoundaryAssignMap from "./BoundaryAssignMap";
 import ApplicatorView from "./ApplicatorView";
@@ -1864,6 +1866,7 @@ function normalizeTicket(tk) {
     team_view:                tk.team_view                  ?? false,
     queue_status:             effectiveQueueStatus(tk),
     attachments:              attachmentList(tk.attachments),
+    waitWinds:                tk.wait_winds                 || tk.waitWinds                 || [],
     totalAcres:               tk.total_acres                || tk.totalAcres                || "0",
     fullLoads:                tk.full_loads                 || tk.fullLoads                 || "—",
     partialAcres:             tk.partial_acres              || tk.partialAcres              || null,
@@ -2110,10 +2113,13 @@ export default function App() {
     nonLicensedApplicant: "",
     notes: "",
     attachments: [],
+    waitWinds: [],   // set when fields were split off for drift: the winds this ticket waits for
     chemRows: [],
     };
   };
   const [form,        setForm]        = useState(blank());
+  // Held fields split off for drift, each group saved as its own ticket after this one.
+  const [pendingSplits, setPendingSplits] = useState([]);
   const [fieldSearch,     setFieldSearch]     = useState("");
   const [fieldCropFilter, setFieldCropFilter] = useState("");
   const [showDrop,    setShowDrop]    = useState(false);
@@ -2603,6 +2609,9 @@ export default function App() {
       setNonLicensed(nla.data || []);
       setTickets((t.data || []).map(normalizeTicket));
       setDbLoading(false);
+      // Loaded on its own so a problem here never holds up the rest of the app.
+      const dh = await supabase.from("drift_hazards").select("*");
+      if (!dh.error) setDriftHazards(dh.data || []);
     }
     loadAll();
 
@@ -2961,6 +2970,7 @@ export default function App() {
       field_schedule:             t.fieldSchedule,
       queue_status:               t.queue_status,
       attachments:                t.attachments || [],
+      wait_winds:                 t.waitWinds || [],
     });
 
     // The phone sometimes never hears back even though the save went through, which left
@@ -3013,6 +3023,18 @@ export default function App() {
     showToast(`Ticket #${String(assignedTicketNumber || "").padStart(3, "0")} ${isEdit ? "updated" : "saved"}`, "success");
 
     rememberLastUsed(finalTicket);
+    // Drift split: open the next group of held fields as a new ticket with the same mix.
+    if (pendingSplits.length) {
+      const [next, ...rest] = pendingSplits;
+      // eslint-disable-next-line no-unused-vars
+      const { id: _i, ticketNumber: _n, ticket_number: _tn, fieldSchedule: _fs, field_schedule: _fs2, queue_status: _q, team_view: _tv, ...base } = form;
+      setForm({ ...base, selectedFields: next.fields, waitWinds: next.winds });
+      setPendingSplits(rest);
+      setEditingId(null);
+      setAcresOverride(""); setShowAcresInput(false);
+      showToast(`Ticket #${String(assignedTicketNumber || "").padStart(3, "0")} saved. Now save the held fields: waiting for a ${windList(next.winds) || "better"} wind.`, "success");
+      return assignedTicketNumber;
+    }
     setForm(blank());
     setManualTank(false);
     setManualGpa(false);
@@ -3569,6 +3591,8 @@ export default function App() {
   // The + button's page has a Ticket / Scouting switch at the top; it starts on Ticket each time.
   const [newMode,         setNewMode]         = useState("ticket");
   const [attachBusy,      setAttachBusy]      = useState(false);  // a ticket photo is uploading
+  const [driftHazards,    setDriftHazards]    = useState([]);     // houses / crops / water beside fields
+  const [driftFieldId,    setDriftFieldId]    = useState(null);   // Fields tab: drift editor open on this field
   useEffect(() => { if (view !== "form") setNewMode("ticket"); }, [view]);
   const scoutMode = view === "form" && !editingId && newMode === "scout";
 
@@ -4124,7 +4148,7 @@ export default function App() {
     setEditingId(null);
     setView("form");
   };
-  const newTicket = () => { setForm(blank()); setEditingId(null); setView("form"); };
+  const newTicket = () => { setForm(blank()); setEditingId(null); setPendingSplits([]); setView("form"); };
   const deleteEditingTicket = async () => {
     if (!window.confirm("Delete this ticket? This cannot be undone.")) return;
     const { error } = await supabase.from("tickets").delete().eq("id", editingId);
@@ -4133,7 +4157,7 @@ export default function App() {
     setForm(blank()); setEditingId(null); setManualTank(false);
     setView("log");
   };
-  const cancelForm = () => { setForm(blank()); setEditingId(null); setManualTank(false); setManualGpa(false); setAcresOverride(""); setShowAcresInput(false); setView("log"); };
+  const cancelForm = () => { setForm(blank()); setEditingId(null); setPendingSplits([]); setManualTank(false); setManualGpa(false); setAcresOverride(""); setShowAcresInput(false); setView("log"); };
   const deskPage = scoutMode ? ["Log Scouting", "Field observation · pest and pressure"]
     : view === "form" ? [editingId ? "Edit Ticket" : "New Ticket",
         editingId ? `Editing · No. ${String(tickets.find(t => t.id === editingId)?.ticketNumber || "").padStart(3, "0")}` : `Draft · No. ${nextTicketNo}`]
@@ -4378,7 +4402,8 @@ export default function App() {
         {view === "scouting" && !isViewer && (
           <ScoutingView fields={fieldLibrary} pests={pestLibrary} onAddPest={addPestFromScouting} tickets={tickets} orgId={currentOrg?.id} userId={session.user.id}
             canEdit={userRole !== "viewer"} theme={theme} isMobile={isMobile} styles={{ cardT, inp, sel, labelT, softBtnT, addBtnT }}
-            showToast={showToast} onMakeTicket={makeTicketFromScouting} onOpenTicket={openTicketById} />
+            showToast={showToast} onMakeTicket={makeTicketFromScouting} onOpenTicket={openTicketById}
+            hazards={driftHazards} onHazardsChange={setDriftHazards} />
         )}
 
         {/* ══ APPLICATOR VIEW ══════════════════════════════════════════════════════ */}
@@ -4396,6 +4421,7 @@ export default function App() {
             farmLng={currentOrg?.farm_lng}
             onRefresh={refreshTeamTickets}
             onToggleQueue={(id, val) => toggleTeamView(id, !val)}
+            driftHazards={driftHazards}
             onPrintTicket={(tk) => printTicket(
               tk,
               chemicals,
@@ -4432,7 +4458,8 @@ export default function App() {
         )}
         {scoutMode && (
           <ScoutingForm inline fields={fieldLibrary} pests={pestLibrary} onAddPest={addPestFromScouting} orgId={currentOrg?.id} theme={theme} isMobile={isMobile}
-            styles={{ cardT, inp, sel, labelT, softBtnT, addBtnT }} showToast={showToast} onClose={cancelForm} />
+            styles={{ cardT, inp, sel, labelT, softBtnT, addBtnT }} showToast={showToast} onClose={cancelForm}
+            hazards={driftHazards} onHazardsChange={setDriftHazards} />
         )}
 
         {/* ══ NEW TICKET ══════════════════════════════════════════════════════════ */}
@@ -4754,6 +4781,91 @@ export default function App() {
                     Crop / site: <span style={{ fontWeight:700, color: form.crop ? theme.onGreen : theme.amber }}>{form.crop || "not set — give these fields a crop in Library"}</span>
                   </div>
                 )}
+
+                {/* Drift risks beside the chosen fields. Fields the ticket's wind blows toward a risk from
+                    are held, grouped by a wind they share, and can be split off to their own tickets. */}
+                {(() => {
+                  const mix = (form.chemRows || []).filter(r => r.chemId).map(r => chemicals.find(c => c.id === r.chemId)).filter(Boolean);
+                  const waiting = (form.waitWinds || []).length > 0;
+                  const rows = form.selectedFields
+                    .map(sf => ({ f: sf, hz: driftHazards.filter(h => h.field_id === sf.id) }))
+                    .filter(r => r.hz.length);
+                  if (!rows.length && !waiting && !pendingSplits.length) return null;
+                  const { ok, hold } = splitByWind(form.selectedFields, driftHazards, form.windDir, mix);
+                  const groups = groupByWind(hold);
+                  const acres = (fs) => fs.reduce((sum, f) => sum + (parseFloat(f.acres) || 0), 0).toFixed(0);
+                  const canSplit = hold.length > 0 && !waiting && (ok.length > 0 || groups.length > 1);
+                  const split = () => {
+                    const toTicket = (g) => ({ fields: g.items.map(x => x.field), winds: g.winds });
+                    if (ok.length) {
+                      setForm(f => ({ ...f, selectedFields: ok, waitWinds: [] }));
+                      setPendingSplits(groups.map(toTicket));
+                    } else {
+                      setForm(f => ({ ...f, selectedFields: toTicket(groups[0]).fields, waitWinds: groups[0].winds }));
+                      setPendingSplits(groups.slice(1).map(toTicket));
+                    }
+                    setAcresOverride(""); setShowAcresInput(false);
+                  };
+                  return (
+                    <div style={{ display:"flex", flexDirection:"column", gap:7, marginBottom:10, fontSize:12.5, color: theme.ink }}>
+                      {waiting && (
+                        <div style={{ background: theme.tintAmber, border:`1px solid ${theme.amber}`, borderRadius:11, padding:"9px 11px", display:"flex", alignItems:"center", gap:8 }}>
+                          <span style={{ flex:1, fontWeight:800, color: theme.amber }}>⏸ Split for drift · waiting for a {windList(form.waitWinds)} wind</span>
+                          <button type="button" onClick={() => set("waitWinds", [])} title="Clear: no longer waiting"
+                            style={{ background:"none", border:"none", color: theme.mut, fontSize:18, lineHeight:1, cursor:"pointer", padding:2 }}>×</button>
+                        </div>
+                      )}
+                      {rows.length > 0 && hold.length === 0 && (
+                        <div style={{ background: theme.tintAmber, border:`1px solid ${theme.amber}`, borderRadius:11, padding:"9px 11px" }}>
+                          <div style={{ fontWeight:800, color: theme.amber, marginBottom:4 }}>Drift risks next to these fields · all OK in a {form.windDir} wind</div>
+                          {rows.map(({ f, hz }) => (
+                            <div key={f.id} style={{ marginTop:2, color: theme.ink2 }}>{f.name}: {hz.map(h => hazardLine(h, mix)).join(", ")} · no {avoidWinds(hz).join("/")} wind</div>
+                          ))}
+                        </div>
+                      )}
+                      {hold.length > 0 && (<>
+                        {ok.length > 0 && (
+                          <div style={{ background: theme.tintGreen, border:`1px solid ${theme.green}`, borderRadius:11, padding:"9px 11px" }}>
+                            <div style={{ fontWeight:800, color: theme.onGreen }}>✓ OK with a {form.windDir} wind · {ok.length} field{ok.length > 1 ? "s" : ""}, {acres(ok)} ac</div>
+                            <div style={{ color: theme.ink2, marginTop:2 }}>{ok.map(f => f.name).join(", ")}</div>
+                          </div>
+                        )}
+                        <div style={{ background: theme.tintRed, border:`1px solid ${theme.red}`, borderRadius:11, padding:"9px 11px" }}>
+                          <div style={{ fontWeight:800, color: theme.red }}>✋ {form.windDir} wind blows toward a drift risk · {hold.length} field{hold.length > 1 ? "s" : ""}, {acres(hold.map(h => h.field))} ac</div>
+                          {groups.map((g, gi) => (
+                            <div key={gi} style={{ marginTop:6 }}>
+                              {groups.length > 1 || ok.length > 0 ? (
+                                <div style={{ fontWeight:800 }}>{g.winds.length ? `Spray on a ${windList(g.winds)} wind` : "No wind works with this mix"}</div>
+                              ) : null}
+                              {g.items.map(({ field, risk, good }) => (
+                                <div key={field.id} style={{ color: theme.ink2, marginTop:1 }}>
+                                  <b style={{ color: theme.ink }}>{field.name}</b> · {risk.map(h => hazardLine(h, mix)).join(", ")} · OK on {windList(good) || "no wind"}
+                                </div>
+                              ))}
+                            </div>
+                          ))}
+                        </div>
+                        {canSplit && (
+                          <button type="button" onClick={split}
+                            style={{ padding:"11px 14px", borderRadius:11, border:"none", background: theme.header || theme.green, color:"#fff", fontWeight:800, fontSize:13.5, cursor:"pointer", fontFamily:"inherit" }}>
+                            Move held fields to {groups.length + (ok.length ? 0 : -1) > 1 ? `${groups.length + (ok.length ? 0 : -1)} new tickets` : "a new ticket"}
+                          </button>
+                        )}
+                      </>)}
+                      {pendingSplits.length > 0 && (
+                        <div style={{ background: theme.tintBlue, color: theme.blue, borderRadius:11, padding:"9px 11px", fontWeight:700 }}>
+                          After you save, {pendingSplits.length === 1 ? "a ticket" : `${pendingSplits.length} tickets`} for the held fields will open with the same mix
+                          ({pendingSplits.map(p => `${p.fields.length} field${p.fields.length > 1 ? "s" : ""}, ${windList(p.winds) || "no"} wind`).join("; ")}).
+                          <button type="button" onClick={() => {
+                              setForm(f => ({ ...f, selectedFields: [...f.selectedFields, ...pendingSplits.flatMap(p => p.fields)], waitWinds: [] }));
+                              setPendingSplits([]);
+                            }}
+                            style={{ marginLeft:6, background:"none", border:"none", color: theme.blue, textDecoration:"underline", fontWeight:800, cursor:"pointer", fontFamily:"inherit", fontSize:12.5, padding:0 }}>Undo split</button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
 
                 {/* In list mode, chips go above the input; in map mode they go below the map so the map doesn't jump */}
                 {!fieldMapView && form.selectedFields.length > 0 && !fieldReorderMode && (
@@ -5578,6 +5690,8 @@ export default function App() {
               const sched      = t.fieldSchedule || [];
               const anyDate    = sched.some(fs => fs.actualDateEnd);
               const allDates   = sched.length > 0 && sched.every(fs => fs.actualDateEnd);
+              // Split off for drift and not done yet: the winds it's waiting for.
+              const waitingFor = !allDates && (t.waitWinds || []).length ? windList(t.waitWinds) : "";
               const statusPill = allDates
                 ? { label:"Completed",   bg: theme.tintGreen, color: theme.onGreen }
                 : anyDate
@@ -5626,6 +5740,9 @@ export default function App() {
                         <div style={{ fontSize:11.5, color: theme.mut, marginTop:1, whiteSpace:"nowrap", overflow:"hidden", textOverflow:"ellipsis" }}>
                           {t.selectedFields?.map(f=>f.name).join(", ") || "No fields"}
                         </div>
+                        {waitingFor && (
+                          <div style={{ fontSize:11.5, fontWeight:800, color: theme.amber, marginTop:2 }}>⏸ Waiting for a {waitingFor} wind</div>
+                        )}
                       </div>
                       <div style={{ flexShrink:0, display:"flex", flexDirection:"column", alignItems:"flex-end", gap:4, minWidth:70 }}>
                         <div style={{ fontFamily:"'Space Grotesk',monospace", fontSize:13, fontWeight:700, color: theme.ink }}>
@@ -5664,6 +5781,8 @@ export default function App() {
                     <span style={{ display:"flex", alignItems:"center", gap:5, minWidth:0 }}>
                       {statusPill
                         ? <span style={{ background: statusPill.bg, color: statusPill.color, borderRadius:7, padding:"3px 8px", fontSize:11, fontWeight:700, whiteSpace:"nowrap" }}>{statusPill.label}</span>
+                        : waitingFor
+                        ? <span title={`Split for drift: waiting for a ${waitingFor} wind`} style={{ background: theme.tintAmber, color: theme.amber, borderRadius:7, padding:"3px 8px", fontSize:11, fontWeight:800, whiteSpace:"nowrap", overflow:"hidden", textOverflow:"ellipsis" }}>⏸ {t.waitWinds.join("/")} wind</span>
                         : <span style={{ background: theme.fill, color: theme.mut, borderRadius:7, padding:"3px 8px", fontSize:11, fontWeight:700, whiteSpace:"nowrap" }}>Planned</span>}
                     </span>
                     <span style={{ display:"flex", justifyContent:"flex-end" }}>
@@ -7230,7 +7349,8 @@ export default function App() {
                       return s;
                     });
                     return (
-                      <div key={f.id} onClick={merging ? toggleMerge : undefined} role={merging ? "checkbox" : undefined} aria-checked={merging ? selected : undefined}
+                      <React.Fragment key={f.id}>
+                      <div onClick={merging ? toggleMerge : undefined} role={merging ? "checkbox" : undefined} aria-checked={merging ? selected : undefined}
                         style={{ background: selected ? theme.tintBlue : theme.card, borderRadius:14, padding:"13px 14px", border:`1.5px solid ${selected ? theme.blue : theme.line}`, boxShadow:"0 6px 18px -9px rgba(20,40,26,0.16)", display:"flex", alignItems:"flex-start", gap:12, cursor: merging ? "pointer" : "default" }}>
                         {merging ? (
                           <span style={{ width:34, height:34, borderRadius:10, background: selected ? theme.blue : theme.fill, color: theme.card, display:"flex", alignItems:"center", justifyContent:"center", flexShrink:0, marginTop:1, border: selected ? "none" : `1.5px solid ${theme.dash}`, boxSizing:"border-box" }}>
@@ -7249,12 +7369,20 @@ export default function App() {
                               {fieldTraits.map(t => <span key={t} style={{ background: theme.tintBlue, color: theme.blue, borderRadius:6, padding:"3px 8px", fontSize:10.5, fontWeight:700, whiteSpace:"nowrap" }}>{t}</span>)}
                             </div>
                           )}
+                          {driftHazards.some(h => h.field_id === f.id) && (
+                            <div style={{ marginTop:5 }}><DriftBadge hazards={driftHazards.filter(h => h.field_id === f.id)} theme={theme} /></div>
+                          )}
                         </div>
                         <div style={{ display:"flex", flexDirection:"column", alignItems:"flex-end", gap:8 }}>
                           <span style={{ fontFamily:"'Space Grotesk',monospace", fontSize:14, fontWeight:700, color: theme.onGreen }}>
                             {isMetric ? (parseFloat(f.acres||0)*0.404686).toFixed(1) : parseFloat(f.acres||0).toFixed(1)}
                           </span>
                           {!merging && <div style={{ display:"flex", gap:6 }}>
+                            {!isViewer && (
+                              <button onClick={() => setDriftFieldId(driftFieldId === f.id ? null : f.id)} aria-label={`Drift risks for ${f.name}`} title="Drift risks"
+                                style={{ height:32, borderRadius:9, background: driftFieldId === f.id ? theme.tintAmber : theme.fill, border:"none", cursor:"pointer",
+                                  color: driftFieldId === f.id ? theme.amber : theme.ink2, fontSize:12, fontWeight:800, padding:"0 9px", fontFamily:"inherit" }}>Drift</button>
+                            )}
                             <button onClick={() => { setEditingFieldId(f.id); setEditFieldDraft({...f, traits: f.traits||[]}); }} aria-label={`Edit ${f.name}`}
                               style={{ width:32, height:32, borderRadius:9, background: theme.fill, border:"none", cursor:"pointer", color: theme.ink2, display:"flex", alignItems:"center", justifyContent:"center" }}>
                               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4z" /><path d="M14 6l4 4" /></svg>
@@ -7263,6 +7391,11 @@ export default function App() {
                           </div>}
                         </div>
                       </div>
+                      {driftFieldId === f.id && !merging && (
+                        <DriftEditor field={f} orgId={currentOrg?.id} hazards={driftHazards} onHazardsChange={setDriftHazards}
+                          theme={theme} showToast={showToast} canRemove={!isViewer} onDone={() => setDriftFieldId(null)} />
+                      )}
+                      </React.Fragment>
                     );
                   })}
                 </div>
@@ -7272,7 +7405,7 @@ export default function App() {
                   <thead>
                     <tr>
                       {isOwner && fieldMergeMode && <th style={th}></th>}
-                      {["Field Name","Crop","Acres","Traits","Boundary",""].map(h => <th key={h} style={th}>{h}</th>)}
+                      {["Field Name","Crop","Acres","Traits","Drift risk","Boundary",""].map(h => <th key={h} style={th}>{h}</th>)}
                     </tr>
                   </thead>
                   <tbody>
@@ -7283,7 +7416,7 @@ export default function App() {
                         const editTraits = editFieldDraft.traits || [];
                         return (
                           <tr key={f.id} style={{ background: theme.fieldTint }}>
-                            <td style={td} colSpan={5}>
+                            <td style={td} colSpan={6}>
                               <div style={{ display:"grid", gridTemplateColumns: isMobile ? "1fr 1fr" : "2fr 1fr 1fr auto", gap:6, alignItems:"end", padding:"4px 0" }}>
                                 <div>
                                   <label style={{ ...labelT, fontSize:10 }}>Field Name</label>
@@ -7360,11 +7493,20 @@ export default function App() {
                                 : <span style={{ color: theme.mut, fontSize:11 }}>none</span>}
                             </td>
                             <td style={td}>
+                              {driftHazards.some(h => h.field_id === f.id)
+                                ? <DriftBadge hazards={driftHazards.filter(h => h.field_id === f.id)} theme={theme} />
+                                : <span style={{ color: theme.mut, fontSize:11 }}>—</span>}
+                            </td>
+                            <td style={td}>
                               {f.boundary
                                 ? <span style={{ background: theme.tintGreen, color: theme.onGreen, borderRadius:4, padding:"1px 7px", fontSize:10, fontWeight:700 }}>✓ boundary</span>
                                 : <span style={{ color: theme.mut, fontSize:11 }}>—</span>}
                             </td>
                             <td style={{ ...td, whiteSpace:"nowrap" }}>
+                              {!isViewer && (
+                                <button onClick={() => setDriftFieldId(driftFieldId === f.id ? null : f.id)} title="Drift risks"
+                                  style={{ background: driftFieldId === f.id ? theme.tintAmber : "none", border:"none", borderRadius:5, cursor:"pointer", color: theme.amber, fontSize:11.5, fontWeight:800, marginRight:4, padding:"2px 6px" }}>Drift</button>
+                              )}
                               <button onClick={() => { setEditingFieldId(f.id); setEditFieldDraft({...f, traits: f.traits||[]}); setCopyBoundaryTargetId(null); }} style={{ background:"none", border:"none", cursor:"pointer", color: theme.onGreen, fontSize:13, marginRight:4 }} title="Edit">✏</button>
                               <button
                                 onClick={() => { setCopyBoundaryTargetId(isCopying ? null : f.id); setBoundarySearch(""); setEditingFieldId(null); }}
@@ -7374,9 +7516,19 @@ export default function App() {
                               <button onClick={() => deleteField(f.id)} style={{ background:"none", border:"none", cursor:"pointer", color: theme.red, fontSize:16 }}>×</button>
                             </td>
                           </tr>
+                          {driftFieldId === f.id && (
+                            <tr>
+                              <td colSpan={7 + (isOwner && fieldMergeMode ? 1 : 0)} style={{ padding:"8px 10px" }}>
+                                <div style={{ maxWidth: 420 }}>
+                                  <DriftEditor field={f} orgId={currentOrg?.id} hazards={driftHazards} onHazardsChange={setDriftHazards}
+                                    theme={theme} showToast={showToast} canRemove={!isViewer} onDone={() => setDriftFieldId(null)} />
+                                </div>
+                              </td>
+                            </tr>
+                          )}
                           {isCopying && (
                             <tr>
-                              <td colSpan={6} style={{ padding:"10px 14px", background: theme.tintAmber, borderTop:`1px solid ${theme.amber}`, borderBottom:`1px solid ${theme.amber}` }}>
+                              <td colSpan={7} style={{ padding:"10px 14px", background: theme.tintAmber, borderTop:`1px solid ${theme.amber}`, borderBottom:`1px solid ${theme.amber}` }}>
                                 <div style={{ fontSize:12, fontWeight:700, color: theme.amber, marginBottom:6 }}>
                                   Copy boundary to <em>{f.name}</em> from:
                                 </div>

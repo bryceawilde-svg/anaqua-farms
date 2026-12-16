@@ -4,6 +4,7 @@ import ApplicatorMapView from "./ApplicatorMapView";
 import TargetZoneBadge, { isTargetZone } from "./TargetZoneBadge";
 import { AttachmentStrip } from "./Attachments";
 import { attachmentList } from "./utils/attachments";
+import { avoidWinds, hazardsAtRiskFor, hazardLine, windList } from "./utils/drift";
 
 function fmtDate(d) {
   if (!d) return "";
@@ -79,7 +80,7 @@ const LIGHT_FALLBACK = {
   navOff:"#999", inputLine:"#c8dbb0",
 };
 
-export default function ApplicatorView({ tickets, fieldLibrary, onSaveFieldSchedule, onReorderFields, isOwner, onPrintTicket, onToggleQueue, farmLat, farmLng, onRefresh, isMobile, theme, topInset = 0, bottomInset = 0, headerSlot = null, onDetailChange }) {
+export default function ApplicatorView({ tickets, fieldLibrary, onSaveFieldSchedule, onReorderFields, isOwner, onPrintTicket, onToggleQueue, farmLat, farmLng, onRefresh, isMobile, theme, topInset = 0, bottomInset = 0, headerSlot = null, onDetailChange, driftHazards = [] }) {
   const t_ = theme || LIGHT_FALLBACK;
   const [selectedTicket,    setSelectedTicket]    = useState(null);
   const [focusFieldId,      setFocusFieldId]      = useState(null);
@@ -194,6 +195,9 @@ export default function ApplicatorView({ tickets, fieldLibrary, onSaveFieldSched
                     )}
                   </div>
                   <div style={{ fontSize:12.5, color: t_.mut, marginBottom:11, whiteSpace:"nowrap", overflow:"hidden", textOverflow:"ellipsis" }}>{mixStr}</div>
+                  {(t.waitWinds || []).length > 0 && (
+                    <div style={{ fontSize:12.5, fontWeight:800, color: t_.amber, marginTop:-6, marginBottom:10 }}>⏸ Split for drift · waiting for a {windList(t.waitWinds)} wind</div>
+                  )}
                   <div style={{ display:"flex", alignItems:"center", gap:10 }}>
                     <div style={{ flex:1, height:7, background: t_.fill2, borderRadius:999, overflow:"hidden" }}>
                       <div style={{ height:"100%", width: `${total ? Math.round(doneCount/total*100) : 0}%`, background: t_.green, borderRadius:999 }} />
@@ -478,6 +482,19 @@ export default function ApplicatorView({ tickets, fieldLibrary, onSaveFieldSched
                     {parseFloat(f.acres || 0).toFixed(2)} ac
                     {started && !reorderMode && <span style={{ marginLeft: 6, color: t_.green, fontWeight: 600, whiteSpace: "nowrap" }}>{"\u25B6\uFE0E"} {fmtHHMM(entry.actualTimeStart)}</span>}
                   </div>
+                  {(() => {
+                    // Drift risks beside this field; red when the wind (measured at start, else the ticket's) blows toward one.
+                    const hz = driftHazards.filter(h => h.field_id === f.id);
+                    if (!hz.length) return null;
+                    const wind = entry.fieldWeather?.windDir || t.windDir;
+                    const mix = (t.chemicals || []).filter(c => c.name);
+                    const risk = hazardsAtRiskFor(hz, wind, mix).length > 0;
+                    return (
+                      <div style={{ fontSize: 11.5, fontWeight: 700, color: risk ? t_.red : t_.amber, marginTop: 2 }}>
+                        ⚠ {hz.map(h => hazardLine(h, mix)).join(", ")} · {risk ? `${wind} wind blows toward it` : `no ${avoidWinds(hz).join("/")} wind`}
+                      </div>
+                    );
+                  })()}
                 </div>
                 {!reorderMode && (f.centroid_lat && f.centroid_lng ? (
                   <a
