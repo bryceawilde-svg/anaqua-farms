@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from "react";
+import React, { useState, useRef, useEffect, useCallback } from "react";
 import { supabase, SUPABASE_URL } from "./supabaseClient";
 import { fmtAcres, fmtAcresShort, fmtTankVol, fmtGpa, fmtTemp, fmtWindSpeed, areaLabel, tankLabel, sprayRateLabel, windSpeedLabel, tempLabel, AC_TO_HA, GAL_TO_L, LB_TO_KG } from "./utils/units";
 import { parseCSV, csvCell } from "./utils/csv";
@@ -2033,15 +2033,50 @@ export default function App() {
     </div>
   );
   const proLock = (node, noStrip = false) => isPro ? node : (
-    <div style={{ marginBottom:10 }}>
+    <div style={{ breakInside:"avoid" }}>
       {!noStrip && proStrip}
       <div inert aria-disabled="true" style={{ opacity:0.45, pointerEvents:"none", userSelect:"none" }}>{node}</div>
     </div>
   );
+  // Account page: grouped sections under small labels, one card style throughout.
+  const acctCardT = {
+    ...cardT, padding: isMobile ? "16px" : "18px 20px", marginBottom: isMobile ? 12 : 16,
+    border:`1px solid ${theme.line}`,
+    boxShadow: darkMode ? "none" : "0 1px 2px rgba(20,40,26,0.06), 0 4px 14px -8px rgba(20,40,26,0.14)",
+  };
+  const acctLabelT = { fontSize:11.5, fontWeight:800, letterSpacing:"0.08em", textTransform:"uppercase",
+    color: theme.mut, margin: isMobile ? "22px 6px 8px" : "28px 4px 10px" };
+  const acctColsT = isMobile ? undefined : { columnCount: isNarrowDesk ? 1 : 2, columnGap:16 };
+  // Account sections: a plain label on desktop; on phones a tappable row that
+  // opens the section, so the page is a short list instead of six screens.
+  const acctHead = (key, title, summary) => !isMobile ? <div style={acctLabelT}>{title}</div> : (
+    <button onClick={() => setAcctOpen(o => ({ ...o, [key]: !o[key] }))} aria-expanded={!!acctOpen[key]} style={{
+      ...acctCardT, width:"100%", display:"flex", alignItems:"center", justifyContent:"space-between", gap:10,
+      padding:"14px 16px", marginBottom:10, cursor:"pointer", fontFamily:"inherit", textAlign:"left",
+    }}>
+      <span style={{ minWidth:0 }}>
+        <span style={{ display:"block", fontSize:15, fontWeight:800, color: theme.ink }}>{title}</span>
+        <span style={{ display:"block", fontSize:12.5, color: theme.mut, marginTop:2 }}>{summary}</span>
+      </span>
+      <span aria-hidden="true" style={{ color: theme.mut, fontSize:22, lineHeight:1, transform: acctOpen[key] ? "rotate(90deg)" : "none", transition:"transform 0.15s" }}>›</span>
+    </button>
+  );
+  // A tappable settings row (phone): label on the left, chevron on the right.
+  const acctRow = (label, onClick, { danger = false, open = false } = {}) => (
+    <button onClick={onClick} style={{
+      width:"100%", display:"flex", alignItems:"center", justifyContent:"space-between", gap:10,
+      background:"none", border:"none", borderTop:`1px solid ${theme.line}`, padding:"14px 16px",
+      fontSize:15, fontWeight:600, fontFamily:"inherit", textAlign:"left", cursor:"pointer",
+      color: danger ? theme.red : theme.ink,
+    }}>
+      <span>{label}</span>
+      {!danger && <span aria-hidden="true" style={{ color: theme.mut, fontSize:18, lineHeight:1, transform: open ? "rotate(90deg)" : "none", transition:"transform 0.15s" }}>›</span>}
+    </button>
+  );
   // Mobile status badge (import review: auto / suggested / new / add / replace …).
   const badgeT = (bg, fg) => ({ background:bg, color:fg, borderRadius:6, padding:"2px 8px", fontSize:11, fontWeight:700, whiteSpace:"nowrap" });
   // Mobile 32px delete (×) button on library cards; theme red so it reads in dark mode.
-  const delBtnT = { width:32, height:32, borderRadius:9, background: theme.fill, border:"none", cursor:"pointer", color: theme.red,
+  const delBtnT = { width:38, height:38, borderRadius:9, background: theme.fill, border:"none", cursor:"pointer", color: theme.red,
     fontSize:18, lineHeight:1, display:"flex", alignItems:"center", justifyContent:"center", flexShrink:0 };
   // Mobile primary "+ Add" button beside an input.
   const addBtnT = (enabled = true) => ({
@@ -2122,6 +2157,25 @@ export default function App() {
   const [pendingSplits, setPendingSplits] = useState([]);
   const [fieldSearch,     setFieldSearch]     = useState("");
   const [fieldCropFilter, setFieldCropFilter] = useState("");
+  // Field Library: name search, and the crop-season panel folded away on phones
+  // so a long field list starts near the top of the screen.
+  const [libFieldSearch,  setLibFieldSearch]  = useState("");
+  const [seasonsOpen,     setSeasonsOpen]     = useState(false);
+  const [acctOpen,        setAcctOpen]        = useState({});
+  // Long libraries render a page at a time; a phone drawing 400 field cards at
+  // once is slow to open and a long way to scroll.
+  const LIB_PAGE = 50;
+  const [libFieldLimit, setLibFieldLimit] = useState(LIB_PAGE);
+  useEffect(() => { setLibFieldLimit(LIB_PAGE); }, [libFieldSearch, fieldCropFilter]);
+  const [libChemSearch, setLibChemSearch] = useState("");
+  const [libChemLimit,  setLibChemLimit]  = useState(LIB_PAGE);
+  useEffect(() => { setLibChemLimit(LIB_PAGE); }, [libChemSearch]);
+  const libChemMatch = c => {
+    const q = libChemSearch.trim().toLowerCase();
+    return !q || [c.name, c.activeIngredient, c.epa].some(v => (v || "").toString().toLowerCase().includes(q));
+  };
+  const libFieldMatch = f => (!fieldCropFilter || f.crop === fieldCropFilter)
+    && (!libFieldSearch.trim() || (f.name || "").toLowerCase().includes(libFieldSearch.trim().toLowerCase()));
   const [showDrop,    setShowDrop]    = useState(false);
   // Filter button above the field picker: narrows the list and map by crop, season,
   // product sprayed and whether a field is already on an open ticket.
@@ -2158,7 +2212,33 @@ export default function App() {
   const compatDebounceRef      = useRef(null);
   const cropSafetyDebounceRef  = useRef(null);
   const adjuvantDebounceRef    = useRef(null);
-  const headerRef              = useRef(null);
+  // Phone header height, for the page's top padding. Measured through a callback
+  // ref so it starts the moment the header mounts — the app's first render is the
+  // loading screen, and an effect that ran then never saw the header and left the
+  // 74px guess in place, so the top of each screen sat under the header.
+  const headerStopRef          = useRef(null);
+  const headerRef = useCallback((el) => {
+    headerStopRef.current?.();
+    headerStopRef.current = null;
+    if (!el) return;
+    const measure = () => setHeaderH(el.offsetHeight);
+    measure();
+    // iOS home-screen app: env(safe-area-inset-top) can resolve after the first
+    // layout, which grows the padding but not the content box — watch the border box.
+    let ro;
+    if (typeof ResizeObserver !== "undefined") {
+      ro = new ResizeObserver(measure);
+      try { ro.observe(el, { box: "border-box" }); } catch { ro.observe(el); }
+    }
+    window.addEventListener("resize", measure);
+    window.addEventListener("orientationchange", measure);
+    const late = setTimeout(measure, 400);
+    headerStopRef.current = () => {
+      ro?.disconnect(); clearTimeout(late);
+      window.removeEventListener("resize", measure);
+      window.removeEventListener("orientationchange", measure);
+    };
+  }, []);
   const [headerH, setHeaderH]  = useState(74);
   // The cab fills this slot with the open ticket's header instead of "Cab".
   const [cabHeaderEl,  setCabHeaderEl]  = useState(null);
@@ -2173,18 +2253,6 @@ export default function App() {
   const [chatLoading,  setChatLoading]  = useState(false);
   const chatBottomRef = useRef(null);
 
-  // The cab's ticket header lives in this bar, so its height changes with the
-  // ticket — watch the element rather than re-measuring on view changes alone.
-  useEffect(() => {
-    const el = headerRef.current;
-    if (!isMobile || !el) return;
-    const measure = () => setHeaderH(el.offsetHeight);
-    measure();
-    if (typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(measure);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [view, libTab, isMobile, cabDetailOpen]);
 
   // Mobile: start each tab (and Library sub-tab) at the top. Otherwise the previous
   // tab's scroll position carries over and the new page opens partway down, with its
@@ -4223,8 +4291,13 @@ export default function App() {
           </div>
           )}
           {view === "form" ? (
-            <button onClick={() => { setForm(blank()); setEditingId(null); setManualTank(false); setManualGpa(false); setAcresOverride(""); setShowAcresInput(false); setView("log"); }}
-              style={{ background:"rgba(255,255,255,0.14)", border:"none", color:"#fff", fontSize:13, fontWeight:700, padding:"8px 14px", borderRadius:11, cursor:"pointer" }}>
+            <button onClick={() => {
+                // One tap here used to throw away a half-built ticket with no warning.
+                const started = (form.selectedFields || []).length || (form.chemRows || []).length || (form.notes || "").trim();
+                if (started && !window.confirm(editingId ? "Discard your changes to this ticket?" : "Discard this ticket? What you've entered will be lost.")) return;
+                setForm(blank()); setEditingId(null); setManualTank(false); setManualGpa(false); setAcresOverride(""); setShowAcresInput(false); setView("log");
+              }}
+              style={{ background:"rgba(255,255,255,0.14)", border:"none", color:"#fff", fontSize:14, fontWeight:700, padding:"11px 16px", borderRadius:11, cursor:"pointer", fontFamily:"inherit" }}>
               Cancel
             </button>
           ) : (
@@ -4265,8 +4338,8 @@ export default function App() {
             <div style={{ display:"flex", gap:6, width:"100%", marginTop:12 }}>
               {[["log","Tickets"],["scouting","Scouting"]].map(([v,l]) => (
                 <button key={v} onClick={() => setView(v)} style={{
-                  flex:1, padding:"7px 0", border:"none", borderRadius:9, cursor:"pointer",
-                  fontSize:12.5, fontWeight:700,
+                  flex:1, padding:"10px 0", border:"none", borderRadius:10, cursor:"pointer",
+                  fontSize:13.5, fontWeight:700, fontFamily:"inherit",
                   background: view === v ? "rgba(255,255,255,0.95)" : "rgba(255,255,255,0.14)",
                   color:      view === v ? theme.header           : "#fff",
                 }}>{l}</button>
@@ -4282,8 +4355,8 @@ export default function App() {
                   : view === "equipMgr" && libTab === tab;
                 return (
                   <button key={tab} onClick={() => { setView(v); setLibTab(tab); }} style={{
-                    flex:1, padding:"7px 0", border:"none", borderRadius:9, cursor:"pointer",
-                    fontSize:12.5, fontWeight:700,
+                    flex:1, padding:"10px 0", border:"none", borderRadius:10, cursor:"pointer",
+                    fontSize:13.5, fontWeight:700, fontFamily:"inherit",
                     background: active ? "rgba(255,255,255,0.95)" : "rgba(255,255,255,0.14)",
                     color:      active ? theme.header           : "#fff",
                   }}>{l}</button>
@@ -4473,7 +4546,7 @@ export default function App() {
               <div style={{ display:"flex", alignItems:"center", gap:8, marginBottom: isMobile ? 8 : 12, flexWrap:"wrap" }}>
                 <button onClick={fetchWeather} disabled={wxLoading} style={{
                   background: theme.tintBlue, color: theme.blue, border:"none", borderRadius:10,
-                  padding: isMobile ? "8px 12px" : "9px 14px", cursor: wxLoading ? "default" : "pointer", opacity: wxLoading ? 0.7 : 1,
+                  padding: isMobile ? "11px 14px" : "9px 14px", cursor: wxLoading ? "default" : "pointer", opacity: wxLoading ? 0.7 : 1,
                   fontSize:13, fontWeight:700, display:"flex", alignItems:"center", gap:6, fontFamily:"inherit",
                 }}>
                   {wxLoading
@@ -4597,8 +4670,8 @@ export default function App() {
                               setAiSuggestions([]);
                             }}
                             style={{
-                              padding:"5px 11px", border:"1.5px solid", borderRadius:20,
-                              cursor:"pointer", fontSize:12, fontWeight:700, fontFamily:"inherit",
+                              padding: isMobile ? "9px 14px" : "5px 11px", border:"1.5px solid", borderRadius:20,
+                              cursor:"pointer", fontSize: isMobile ? 13 : 12, fontWeight:700, fontFamily:"inherit",
                               transition:"all 0.12s",
                               ...pillBtn(on),
                             }}
@@ -4680,8 +4753,8 @@ export default function App() {
                       style={{
                         background: aiSuggestLoading ? theme.fill : theme.tintGreen,
                         color: aiSuggestLoading ? theme.mut : theme.onGreen, border:"none", borderRadius:10,
-                        padding:"8px 14px", cursor: aiSuggestLoading ? "default" : "pointer",
-                        fontSize:12.5, fontWeight:700, fontFamily:"inherit",
+                        padding: isMobile ? "11px 14px" : "8px 14px", cursor: aiSuggestLoading ? "default" : "pointer",
+                        fontSize: isMobile ? 13 : 12.5, fontWeight:700, fontFamily:"inherit",
                       }}
                     >{aiSuggestLoading ? "Suggesting…" : "✦ Suggest chemicals"}</button>
                     {aiSuggestions.length > 0 && (
@@ -5820,8 +5893,8 @@ export default function App() {
                           disabled={!isPro}
                           onClick={() => { if (isPro) toggleTeamView(t.id, t.team_view); }}
                           style={{
-                            width:"100%", padding:9, borderRadius:11, border:"none", cursor: isPro ? "pointer" : "not-allowed", opacity: isPro ? 1 : 0.4,
-                            marginBottom:9, fontSize:13, fontWeight:700,
+                            width:"100%", padding:12, borderRadius:11, border:"none", cursor: isPro ? "pointer" : "not-allowed", opacity: isPro ? 1 : 0.4,
+                            marginBottom:9, fontSize:14, fontWeight:700,
                             background: t.team_view ? theme.tintGreen : theme.header,
                             color: t.team_view ? theme.onGreen : "#fff",
                           }}
@@ -7128,9 +7201,24 @@ export default function App() {
                 { key: "post_harvest",label: "Post-Harvest" },
               ];
               return (
-                <div style={{...cardT, padding: isMobile ? "10px 10px" : "18px 20px"}}>
-                  <div style={sectionTitleT}>Crop Season Status</div>
-                  <div style={{ ...noteT, marginBottom:12 }}>
+                <div style={{...cardT, padding: isMobile ? "12px 14px" : "18px 20px"}}>
+                  {isMobile ? (
+                    <button onClick={() => setSeasonsOpen(o => !o)} aria-expanded={seasonsOpen} style={{
+                      width:"100%", display:"flex", alignItems:"center", justifyContent:"space-between", gap:10,
+                      background:"none", border:"none", padding:0, cursor:"pointer", fontFamily:"inherit", textAlign:"left" }}>
+                      <span style={{ minWidth:0 }}>
+                        <span style={{ ...sectionTitleT, display:"block", marginBottom:2 }}>Crop Season Status</span>
+                        <span style={{ display:"block", fontSize:12.5, color: theme.mut, whiteSpace:"nowrap", overflow:"hidden", textOverflow:"ellipsis" }}>
+                          {crops.map(c => `${c}: ${SEASONS.find(s => s.key === (cropSeasons[c] || "in_season")).label}`).join(" · ")}
+                        </span>
+                      </span>
+                      <span aria-hidden="true" style={{ color: theme.mut, fontSize:20, lineHeight:1, transform: seasonsOpen ? "rotate(90deg)" : "none", transition:"transform 0.15s" }}>›</span>
+                    </button>
+                  ) : (
+                    <div style={sectionTitleT}>Crop Season Status</div>
+                  )}
+                  {(!isMobile || seasonsOpen) && (<>
+                  <div style={{ ...noteT, margin: isMobile ? "12px 0" : "0 0 12px" }}>
                     Set the current growing stage for each crop. Pre-Season and Post-Harvest suppress crop safety warnings for chemicals used to manage volunteer plants.
                   </div>
                   <div style={{ display:"flex", flexDirection:"column", gap: isMobile ? 12 : 8 }}>
@@ -7148,7 +7236,7 @@ export default function App() {
                                 const active = current === s.key;
                                 return (
                                   <button key={s.key} onClick={() => updateCropSeason(crop, s.key)} style={{
-                                    flex:1, padding:"8px 0", border:"none", borderRadius:8, cursor:"pointer", fontSize:12.5, fontWeight:700, fontFamily:"inherit",
+                                    flex:1, padding:"11px 0", border:"none", borderRadius:8, cursor:"pointer", fontSize:13, fontWeight:700, fontFamily:"inherit",
                                     background: active ? tone[s.key][0] : "transparent", color: active ? tone[s.key][1] : theme.mut,
                                     boxShadow: active ? `inset 0 0 0 1.5px ${tone[s.key][1]}` : "none",
                                   }}>{s.label}</button>
@@ -7182,6 +7270,7 @@ export default function App() {
                       );
                     })}
                   </div>
+                  </>)}
                 </div>
               );
             })()}
@@ -7223,6 +7312,16 @@ export default function App() {
                   </div>
                 );
               })()}
+              {fieldLibrary.length > 8 && (
+                <div style={{ position:"relative", marginBottom:10 }}>
+                  <input type="search" value={libFieldSearch} onChange={e => setLibFieldSearch(e.target.value)}
+                    placeholder={`Search ${fieldLibrary.length} fields…`} aria-label="Search fields"
+                    style={{ ...inp, width:"100%", boxSizing:"border-box", fontSize:16 }} />
+                  {libFieldSearch && fieldLibrary.filter(libFieldMatch).length === 0 && (
+                    <div style={{ ...noteT, marginTop:8 }}>No fields match “{libFieldSearch}”.</div>
+                  )}
+                </div>
+              )}
               {/* Merge controls */}
               {isOwner && fieldMergeMode && fieldMergeIds.size >= 2 && (
                 <div style={{ background: theme.tintBlue, border:`1.5px solid ${theme.blue}`, borderRadius:14, padding:"12px 13px", marginBottom:10 }}>
@@ -7287,7 +7386,7 @@ export default function App() {
 
               {isMobile ? (
                 <div style={{ display:"flex", flexDirection:"column", gap:9 }}>
-                  {fieldLibrary.filter(f => !fieldCropFilter || f.crop === fieldCropFilter).map(f => {
+                  {fieldLibrary.filter(libFieldMatch).slice(0, libFieldLimit).map(f => {
                     const isEditing = editingFieldId === f.id;
                     const editCrop = editFieldDraft.crop || "";
                     const editTraits = editFieldDraft.traits || [];
@@ -7337,6 +7436,10 @@ export default function App() {
                             <button onClick={() => setEditingFieldId(null)} style={{ flex:1, padding:10, borderRadius:10, border:`1.5px solid ${theme.inputLine}`, background: theme.card, color: theme.ink2, fontWeight:700, fontSize:13, cursor:"pointer" }}>Cancel</button>
                             <button onClick={saveFieldEdit} style={{ flex:1, padding:10, borderRadius:10, border:"none", background: theme.green, color:"#fff", fontWeight:700, fontSize:13, cursor:"pointer" }}>Save</button>
                           </div>
+                          {/* Delete lives here, not on every row next to Edit, so a slip can't reach it */}
+                          <button onClick={() => { setEditingFieldId(null); deleteField(f.id); }} style={{
+                            width:"100%", marginTop:10, padding:11, borderRadius:10, border:"none", background: theme.tintRed,
+                            color: theme.red, fontWeight:700, fontSize:13, cursor:"pointer", fontFamily:"inherit" }}>Delete field</button>
                         </div>
                       );
                     }
@@ -7380,14 +7483,13 @@ export default function App() {
                           {!merging && <div style={{ display:"flex", gap:6 }}>
                             {!isViewer && (
                               <button onClick={() => setDriftFieldId(driftFieldId === f.id ? null : f.id)} aria-label={`Drift risks for ${f.name}`} title="Drift risks"
-                                style={{ height:32, borderRadius:9, background: driftFieldId === f.id ? theme.tintAmber : theme.fill, border:"none", cursor:"pointer",
-                                  color: driftFieldId === f.id ? theme.amber : theme.ink2, fontSize:12, fontWeight:800, padding:"0 9px", fontFamily:"inherit" }}>Drift</button>
+                                style={{ height:38, borderRadius:9, background: driftFieldId === f.id ? theme.tintAmber : theme.fill, border:"none", cursor:"pointer",
+                                  color: driftFieldId === f.id ? theme.amber : theme.ink2, fontSize:12.5, fontWeight:800, padding:"0 11px", fontFamily:"inherit" }}>Drift</button>
                             )}
                             <button onClick={() => { setEditingFieldId(f.id); setEditFieldDraft({...f, traits: f.traits||[]}); }} aria-label={`Edit ${f.name}`}
-                              style={{ width:32, height:32, borderRadius:9, background: theme.fill, border:"none", cursor:"pointer", color: theme.ink2, display:"flex", alignItems:"center", justifyContent:"center" }}>
-                              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4z" /><path d="M14 6l4 4" /></svg>
+                              style={{ width:38, height:38, borderRadius:9, background: theme.fill, border:"none", cursor:"pointer", color: theme.ink2, display:"flex", alignItems:"center", justifyContent:"center" }}>
+                              <svg width="16" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4z" /><path d="M14 6l4 4" /></svg>
                             </button>
-                            <button onClick={() => deleteField(f.id)} aria-label={`Delete ${f.name}`} style={delBtnT}>×</button>
                           </div>}
                         </div>
                       </div>
@@ -7409,7 +7511,7 @@ export default function App() {
                     </tr>
                   </thead>
                   <tbody>
-                    {fieldLibrary.filter(f => !fieldCropFilter || f.crop === fieldCropFilter).map(f => {
+                    {fieldLibrary.filter(libFieldMatch).slice(0, libFieldLimit).map(f => {
                       const isEditing = editingFieldId === f.id;
                       if (isEditing) {
                         const editCrop = editFieldDraft.crop || "";
@@ -7577,6 +7679,16 @@ export default function App() {
                 </table>
               </div>
               )}
+              {(() => {
+                const total = fieldLibrary.filter(libFieldMatch).length;
+                if (total <= libFieldLimit) return null;
+                return (
+                  <button onClick={() => setLibFieldLimit(l => l + LIB_PAGE * 2)} style={{
+                    ...softBtnT, width:"100%", marginTop:10, padding:"13px 0", fontSize:14 }}>
+                    Show more fields ({total - libFieldLimit} not shown)
+                  </button>
+                );
+              })()}
             </div>
           </div>
         )}
@@ -8011,9 +8123,19 @@ export default function App() {
 
             <div style={{...cardT, padding: isMobile ? "10px 10px" : "18px 20px"}}>
               <div style={sectionTitleT}>Chemical Library ({chemicals.length})</div>
+              {chemicals.length > 8 && (
+                <div style={{ marginBottom:10 }}>
+                  <input type="search" value={libChemSearch} onChange={e => setLibChemSearch(e.target.value)}
+                    placeholder={`Search ${chemicals.length} chemicals by name, ingredient or EPA #…`} aria-label="Search chemicals"
+                    style={{ ...inp, width:"100%", boxSizing:"border-box", fontSize: isMobile ? 16 : 13 }} />
+                  {libChemSearch && chemicals.filter(libChemMatch).length === 0 && (
+                    <div style={{ ...noteT, marginTop:8 }}>No chemicals match “{libChemSearch}”.</div>
+                  )}
+                </div>
+              )}
               {isMobile ? (
                 <div style={{ display:"flex", flexDirection:"column", gap:9 }}>
-                  {chemicals.map(c => {
+                  {chemicals.filter(libChemMatch).slice(0, libChemLimit).map(c => {
                     const isEditing = editingChemId === c.id;
                     if (isEditing) {
                       const draftIsDryOrLb = chemContainerIsLb(editChemDraft);
@@ -8113,8 +8235,8 @@ export default function App() {
                         {isOwner && (
                           <div style={{ display:"flex", flexDirection:"column", gap:6, marginLeft:2, flexShrink:0 }}>
                             <button onClick={() => { setEditingChemId(c.id); setEditChemDraft({...c, containerSize: c.containerSize ?? ""}); }} aria-label={`Edit ${c.name}`}
-                              style={{ width:32, height:32, borderRadius:9, background: theme.fill, border:"none", cursor:"pointer", color: theme.ink2, display:"flex", alignItems:"center", justifyContent:"center" }}>
-                              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4z" /><path d="M14 6l4 4" /></svg>
+                              style={{ width:38, height:38, borderRadius:9, background: theme.fill, border:"none", cursor:"pointer", color: theme.ink2, display:"flex", alignItems:"center", justifyContent:"center" }}>
+                              <svg width="16" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4z" /><path d="M14 6l4 4" /></svg>
                             </button>
                             <button onClick={() => deleteChem(c.id)} aria-label={`Delete ${c.name}`} style={delBtnT}>×</button>
                           </div>
@@ -8145,7 +8267,7 @@ export default function App() {
                     ))}</tr>
                   </thead>
                   <tbody>
-                    {chemicals.map(c => {
+                    {chemicals.filter(libChemMatch).slice(0, libChemLimit).map(c => {
                       const isEditing = editingChemId === c.id;
                       if (isEditing) {
                         const draftIsDryOrLb = chemContainerIsLb(editChemDraft);
@@ -8262,6 +8384,16 @@ export default function App() {
                 </table>
               </div>
               )}
+              {(() => {
+                const total = chemicals.filter(libChemMatch).length;
+                if (total <= libChemLimit) return null;
+                return (
+                  <button onClick={() => setLibChemLimit(l => l + LIB_PAGE * 2)} style={{
+                    ...softBtnT, width:"100%", marginTop:10, padding:"13px 0", fontSize:14 }}>
+                    Show more chemicals ({total - libChemLimit} not shown)
+                  </button>
+                );
+              })()}
             </div>
 
             {/* Pest Library */}
@@ -8305,31 +8437,39 @@ export default function App() {
         {/* ══ TEAM MANAGER ══════════════════════════════════════════════════════ */}
         {view === "team" && (
           <div>
-            {/* Org name header */}
-            <div style={{ ...cardT, padding: isMobile ? "10px 12px" : "20px 22px", marginBottom: isMobile ? 10 : 18, display:"flex", alignItems:"center", justifyContent:"space-between", flexWrap:"wrap", gap: isMobile ? 8 : 16 }}>
-              <div style={{ display:"flex", alignItems:"center", gap:16, minWidth:0 }}>
-                {!isMobile && (
-                  <div style={{ width:58, height:58, borderRadius:16, background: theme.side, color:"#fff", display:"flex", alignItems:"center", justifyContent:"center", fontSize:20, fontWeight:800, flexShrink:0 }}>{userInitials}</div>
-                )}
-                <div style={{ minWidth:0 }}>
-                  {isMobile ? (
-                    <div style={{ ...sectionTitleT, marginBottom:2 }}>👥 {currentOrg?.name}</div>
-                  ) : (
-                    <div style={{ display:"flex", alignItems:"center", gap:10, marginBottom:3 }}>
-                      <span style={{ fontSize:19, fontWeight:800, color: theme.ink }}>{currentOrg?.name}</span>
-                      <span style={{ background: theme.side, color:"#fff", borderRadius:7, padding:"3px 9px", fontSize:11, fontWeight:800 }}>{roleLabel}</span>
-                    </div>
-                  )}
-                  <div style={{ fontSize: isMobile ? 12 : 13, color: theme.mut }}>
-                    {session?.user?.email}{isMobile ? ` · ${roleLabel}` : ""}
+            {/* Profile — the farm, who is signed in, and the sign-in actions, all on
+                the first screen so Sign out never needs hunting for. */}
+            <div style={{ ...acctCardT, padding:0, overflow:"hidden" }}>
+              <div style={{ display:"flex", alignItems:"center", gap: isMobile ? 13 : 16, padding: isMobile ? "16px" : "20px 22px" }}>
+                <div style={{ width: isMobile ? 48 : 58, height: isMobile ? 48 : 58, borderRadius: isMobile ? 14 : 16, background: theme.green, color:"#fff",
+                  display:"flex", alignItems:"center", justifyContent:"center", fontSize: isMobile ? 17 : 20, fontWeight:800, flexShrink:0 }}>{userInitials}</div>
+                <div style={{ flex:1, minWidth:0 }}>
+                  <div style={{ display:"flex", alignItems:"center", gap:8, flexWrap:"wrap", marginBottom:3 }}>
+                    <span style={{ fontSize: isMobile ? 17 : 19, fontWeight:800, color: theme.ink, letterSpacing:"-0.01em" }}>{currentOrg?.name}</span>
+                    <span style={{ borderRadius:7, padding:"2px 8px", fontSize:11, fontWeight:800,
+                      background: isPro ? theme.tintGreen : theme.fill, color: isPro ? theme.onGreen : theme.mut }}>
+                      {isPaidPro ? "Pro" : trialLeft > 0 ? `Pro trial · ${trialLeft}d left` : "Free"}
+                    </span>
+                  </div>
+                  <div style={{ fontSize:13, color: theme.mut, overflow:"hidden", textOverflow:"ellipsis", whiteSpace:"nowrap" }}>
+                    {session?.user?.email} · {roleLabel}
                   </div>
                 </div>
+                {!isMobile && !editingOrgName && (
+                  <div style={{ display:"flex", gap:8, flexShrink:0 }}>
+                    {isOwner && (
+                      <button onClick={() => { setOrgNameDraft(currentOrg?.name || ""); setEditingOrgName(true); }} style={softBtnT}>Rename</button>
+                    )}
+                    <button onClick={() => { setPwChangeOpen(o => !o); setAuthError(""); }} style={softBtnT}>Change password</button>
+                    <button onClick={() => supabase.auth.signOut()} style={{ ...softBtnT, color: theme.red }}>Sign out</button>
+                  </div>
+                )}
               </div>
-              <div style={{ display:"flex", gap:8, alignItems:"center", ...(isMobile && editingOrgName ? { width:"100%" } : {}) }}>
-              {isOwner && (editingOrgName ? (
-                <div style={{ display:"flex", gap:6, alignItems:"center", ...(isMobile ? { width:"100%" } : {}) }}>
-                  <input value={orgNameDraft} onChange={e => setOrgNameDraft(e.target.value)}
-                    style={isMobile ? { ...inp, flex:1, minWidth:0, padding:"8px 10px" } : { ...inp, fontSize:13, padding:"7px 10px", width:220 }} />
+
+              {isOwner && editingOrgName && (
+                <div style={{ display:"flex", gap:8, alignItems:"center", padding: isMobile ? "0 16px 16px" : "0 22px 18px" }}>
+                  <input value={orgNameDraft} onChange={e => setOrgNameDraft(e.target.value)} aria-label="Farm name" autoFocus
+                    style={{ ...inp, flex:1, minWidth:0, fontSize: isMobile ? 16 : 13, padding:"8px 10px" }} />
                   <button onClick={async () => {
                     if (!orgNameDraft.trim()) return;
                     const { error } = await supabase.from("organizations").update({ name: orgNameDraft.trim() }).eq("id", currentOrg.id);
@@ -8338,36 +8478,19 @@ export default function App() {
                   }} style={addBtnT(!!orgNameDraft.trim())}>Save</button>
                   <button onClick={() => setEditingOrgName(false)} style={{ ...softBtnT, minHeight:42 }}>Cancel</button>
                 </div>
-              ) : (
-                <button onClick={() => { setOrgNameDraft(currentOrg?.name || ""); setEditingOrgName(true); }}
-                  style={softBtnT}>
-                  Rename
-                </button>
-              ))}
-              {!isMobile && !editingOrgName && (
-                <button onClick={() => { setPwChangeOpen(o => !o); setAuthError(""); }} style={softBtnT}>Change password</button>
               )}
-              {!isMobile && !editingOrgName && (
-                <button onClick={() => supabase.auth.signOut()} style={{ ...softBtnT, color: theme.red }}>Sign out</button>
-              )}
-              </div>
-            </div>
 
-            {isMobile && (
-              <button onClick={() => supabase.auth.signOut()} style={{
-                width:"100%", background: theme.card, border:`1.5px solid ${theme.inputLine}`, borderRadius:14,
-                padding:14, fontSize:14, fontWeight:700, color: theme.red, cursor:"pointer", marginBottom:10,
-              }}>Sign out</button>
-            )}
-            {isMobile && !pwChangeOpen && (
-              <button onClick={() => { setPwChangeOpen(true); setAuthError(""); }} style={{
-                width:"100%", background: theme.card, border:`1.5px solid ${theme.inputLine}`, borderRadius:14,
-                padding:14, fontSize:14, fontWeight:700, color: theme.ink, cursor:"pointer", marginBottom:10,
-              }}>Change password</button>
-            )}
-            {pwChangeOpen && (
-              <div style={{ ...cardT, padding: isMobile ? "12px" : "14px 18px", marginBottom:10 }}>
-                <div style={{ ...sectionTitleT, marginBottom:8 }}>Change password</div>
+              {isMobile && (
+                <div>
+                  {isOwner && !editingOrgName && acctRow("Rename farm", () => { setOrgNameDraft(currentOrg?.name || ""); setEditingOrgName(true); })}
+                  {acctRow("Change password", () => { setPwChangeOpen(o => !o); setAuthError(""); }, { open: pwChangeOpen })}
+                  {acctRow("Sign out", () => supabase.auth.signOut(), { danger: true })}
+                </div>
+              )}
+
+              {pwChangeOpen && (
+                <div style={{ borderTop:`1px solid ${theme.line}`, padding: isMobile ? "14px 16px 16px" : "16px 22px 18px" }}>
+                  {!isMobile && <div style={{ ...sectionTitleT, marginBottom:8 }}>Change password</div>}
                 <div style={{ display:"flex", flexDirection: isMobile ? "column" : "row", gap:8 }}>
                   <input type="password" placeholder="New password" autoComplete="new-password" value={newPassword}
                     onChange={e => { setNewPassword(e.target.value); setAuthError(""); }} style={{ ...inp, flex:1, minWidth:0 }} />
@@ -8383,262 +8506,94 @@ export default function App() {
                   <button onClick={() => { setPwChangeOpen(false); setNewPassword(""); setNewPassword2(""); setAuthError(""); }}
                     style={softBtnT}>Cancel</button>
                 </div>
-              </div>
-            )}
-
-            <div style={isMobile ? undefined : { columnCount: isNarrowDesk ? 1 : 2, columnGap:18 }}>
-
-            {/* Setup guide — the way back in once the wizard is finished or the
-                checklist dismissed, so neither is a one-way door. */}
-            {isOwner && (
-              <div style={{ ...cardT, padding: isMobile ? "10px 12px" : "14px 18px", marginBottom:10 }}>
-                <div style={{ ...sectionTitleT, marginBottom:6 }}>Setup Guide</div>
-                <div style={{ ...noteT, marginBottom:10 }}>
-                  Run through the farm basics again, or bring back the Get Started checklist on your Tickets screen.
                 </div>
-                <div style={{ display:"flex", gap:8, flexWrap:"wrap" }}>
-                  <button onClick={() => setWizardOpen(true)} style={softBtnT}>Run setup guide</button>
-                  {orgFeatures.setupHidden && !setupComplete && (
-                    <button onClick={() => markSetupDone({ setupHidden: false })} style={softBtnT}>
-                      Show the checklist
-                    </button>
-                  )}
-                </div>
-                {!setupComplete && (
-                  <div style={{ ...noteT, marginTop:9 }}>
-                    {setupSteps.filter(s => !s.done).length} of {setupSteps.length} steps still to do.
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* Appearance */}
-            <div style={{ ...cardT, padding: isMobile ? "10px 12px" : "14px 18px", marginBottom:10 }}>
-              <div style={{ ...sectionTitleT, marginBottom:10 }}>Appearance</div>
-              <div style={{ display:"flex", alignItems:"center", justifyContent:"space-between", marginBottom:12 }}>
-                <span style={{ fontSize:13, fontWeight:600, color: theme.ink }}>Dark mode</span>
-                <button onClick={() => setDarkMode(d => !d)} style={{
-                  width:46, height:26, borderRadius:13, border:"none", cursor:"pointer", position:"relative",
-                  background: darkMode ? theme.green : (theme.dash), transition:"background 0.15s",
-                }}>
-                  <span style={{
-                    position:"absolute", top:2, left: darkMode ? 22 : 2, width:22, height:22, borderRadius:"50%",
-                    background: theme.card, boxShadow:"0 1px 3px rgba(0,0,0,0.3)", transition:"left 0.15s",
-                  }} />
-                </button>
-              </div>
-              <div style={{ fontSize:13, fontWeight:600, color: theme.ink, marginBottom:8 }}>Accent color</div>
-              <div style={{ display:"flex", gap: isMobile ? 12 : 8, padding: isMobile ? "0 4px" : 0 }}>
-                {ACCENTS.map(c => (
-                  // Mobile: selection is a ring in the ink color (a #333 border vanishes in dark mode).
-                  <button key={c} onClick={() => setAccent(c)} title={c} aria-label={`Accent ${c}`} style={{
-                    width:34, height:34, borderRadius:"50%", background:c, cursor:"pointer", border:"none",
-                    boxShadow: accent === c ? `0 0 0 3px ${theme.card}, 0 0 0 5px ${theme.ink}` : "none",
-                  }} />
-                ))}
-              </div>
+              )}
             </div>
 
-            {/* Field re-entry posting (public QR) — Pro */}
-            {isOwner && proLock(
-              <div style={{ ...cardT, padding: isMobile ? "10px 12px" : "14px 18px", marginBottom:10 }}>
-                <div style={{ ...sectionTitleT, marginBottom:6 }}>Field re-entry posting</div>
-                <div style={{ ...noteT, marginBottom:12 }}>
-                  A QR code for the field gate. Anyone who scans it sees which fields are still
-                  restricted and when each becomes safe — recalculated live, no login. The link
-                  reaches that posting and nothing else in BoomLog.
-                </div>
-
-                {/* Emergency and regulator contacts — required on the display next to
-                    the application information, so a worker who needs them has them. */}
-                {(() => {
-                  const saved = currentOrg?.posting_contacts || {};
-                  const pc    = contactDraft ?? { medical: saved.medical || {}, agency: saved.agency || {} };
-                  const set   = (group, key, value) =>
-                    setContactDraft({ ...pc, [group]: { ...pc[group], [key]: value } });
-                  const filled = g => ["name","address","phone"].every(k => (pc[g]?.[k] || "").trim());
-                  const field = (group, key, label, placeholder) => (
-                    <div style={{ marginBottom:6 }}>
-                      <label style={{ ...labelT, fontSize:10, marginBottom:3 }}>{label}</label>
-                      <input value={pc[group]?.[key] || ""} onChange={e => set(group, key, e.target.value)}
-                        placeholder={placeholder} style={{ ...inp, padding:"8px 10px", fontSize: isMobile ? 16 : 13 }} />
-                    </div>
-                  );
-                  return (
-                    <div style={{ background: (filled("medical") && filled("agency")) ? theme.fill : theme.tintAmber,
-                                  border:`1.5px solid ${(filled("medical") && filled("agency")) ? theme.inputLine : theme.amber}`,
-                                  borderRadius:10, padding:"10px 12px", marginBottom:12 }}>
-                      <div style={{ fontSize:12.5, fontWeight:800, color:(filled("medical") && filled("agency")) ? theme.ink2 : theme.amber, marginBottom:6 }}>
-                        {(filled("medical") && filled("agency")) ? "Posting contacts" : "Add the posting contacts"}
-                      </div>
-                      <div style={{ ...noteT, marginBottom:9 }}>
-                        The display has to show a nearby operating medical facility and your state
-                        pesticide regulator. BoomLog leaves both blank until you fill them in — a
-                        guessed number on an emergency display is worse than none.
-                      </div>
-                      <div style={{ fontSize:11, fontWeight:800, color: theme.ink2, textTransform:"uppercase", letterSpacing:"0.06em", marginBottom:5 }}>
-                        Emergency medical
-                      </div>
-                      {field("medical", "name",    "Facility",  "e.g. Valley Regional Medical Center")}
-                      {field("medical", "address", "Address",   "Street, city, state")}
-                      {field("medical", "phone",   "Phone",     "Including area code")}
-                      <div style={{ fontSize:11, fontWeight:800, color: theme.ink2, textTransform:"uppercase", letterSpacing:"0.06em", margin:"10px 0 5px" }}>
-                        State pesticide regulator
-                      </div>
-                      {field("agency", "name",    "Agency",  "e.g. Texas Department of Agriculture")}
-                      {field("agency", "address", "Address", "Street, city, state")}
-                      {field("agency", "phone",   "Phone",   "Including area code")}
-                      {contactDraft && (
-                        <div style={{ display:"flex", gap:8, marginTop:9 }}>
-                          <button onClick={() => setContactDraft(null)} style={{ ...softBtnT, flex:1, padding:"10px 0", fontSize:13, color: theme.ink2 }}>Cancel</button>
-                          <button onClick={() => saveOrgContacts(pc)} disabled={contactSaving} style={{
-                            ...softBtnT, flex:1, padding:"10px 0", fontSize:13, background: theme.header, color:"#fff",
-                          }}>{contactSaving ? "…" : "Save contacts"}</button>
-                        </div>
-                      )}
-                    </div>
-                  );
-                })()}
-
-                {/* Time zone — required, because re-entry is wall-clock on the farm */}
-                <div style={{ background: currentOrg?.timezone ? theme.fill : theme.tintAmber,
-                              border: `1.5px solid ${currentOrg?.timezone ? theme.inputLine : theme.amber}`,
-                              borderRadius:10, padding:"10px 12px", marginBottom:12 }}>
-                  <div style={{ fontSize:12.5, fontWeight:800, color: currentOrg?.timezone ? theme.ink2 : theme.amber, marginBottom:6 }}>
-                    {currentOrg?.timezone ? `Farm time zone · ${currentOrg.timezone}` : "Set your farm time zone"}
-                  </div>
-                  {!currentOrg?.timezone && (
-                    <div style={{ ...noteT, marginBottom:8 }}>
-                      Re-entry intervals are clock time on the farm. Without this, every time on
-                      the posting would be computed in UTC and read hours off.
-                    </div>
-                  )}
-                  <div style={{ display:"flex", gap:6, flexWrap:"wrap" }}>
-                    <select
-                      value={tzDraft || currentOrg?.timezone || BROWSER_TZ}
-                      onChange={e => setTzDraft(e.target.value)}
-                      style={{ ...inp, flex:"1 1 180px", minWidth:0, fontSize:13, padding:"8px 10px" }}
-                    >
-                      {TIMEZONES.map(tz => <option key={tz} value={tz}>{tz}</option>)}
-                    </select>
-                    <button
-                      onClick={() => saveOrgTimezone(tzDraft || BROWSER_TZ)}
-                      disabled={tzSaving || (!tzDraft && !!currentOrg?.timezone)}
-                      style={addBtnT(!tzSaving && (!!tzDraft || !currentOrg?.timezone))}
-                    >
-                      {tzSaving ? "…" : currentOrg?.timezone ? "Change" : "Save"}
-                    </button>
+            {acctHead("farm", "Farm", "Plan, location, units, crops, features")}
+            {(!isMobile || acctOpen.farm) && (<div style={acctColsT}>
+            {/* Org plan */}
+            {isOwner && (
+              <div style={{ ...acctCardT, display:"flex", alignItems:"center", justifyContent:"space-between", flexWrap:"wrap", gap:8 }}>
+                <div>
+                  <div style={{ ...sectionTitleT, marginBottom:2 }}>Organization Plan</div>
+                  <div style={{ fontSize: isMobile ? 12 : 11, color: theme.mut }}>
+                    {isPaidPro ? "⭐ Pro — all members have Pro access"
+                      : trialLeft > 0 ? `⭐ Pro trial — ${trialLeft} day${trialLeft === 1 ? "" : "s"} left. AI tools are capped at 25 requests a day during the trial. After it ends, Pro features lock and every record stays.`
+                      : "Free — upgrade to give all members Pro access"}
                   </div>
                 </div>
-
-                <div style={{ display:"flex", gap:6, alignItems:"flex-end", flexWrap:"wrap", marginBottom:4 }}>
-                  <div style={{ flex:"1 1 130px", minWidth:0 }}>
-                    <label style={{ ...labelT, marginBottom:5 }}>Show the last</label>
-                    <select value={reiWindowDays} onChange={e => setReiWindowDays(Number(e.target.value))}
-                      style={{ ...inp, fontSize:13, padding:"8px 10px" }}>
-                      {[7, 14, 30, 60, 90].map(d => <option key={d} value={d}>{d} days</option>)}
-                    </select>
-                  </div>
-                  <button onClick={createReiLink} disabled={reiWorking || !currentOrg?.timezone}
-                    style={addBtnT(!reiWorking && !!currentOrg?.timezone)}>
-                    {reiWorking ? "…" : "Create posting link"}
-                  </button>
-                </div>
-
-                {reiLinks.filter(l => !l.revoked_at).map(l => {
-                  const url = reiPostingUrl(l.token);
-                  return (
-                    <div key={l.id} style={{ border:`1.5px solid ${theme.inputLine}`, borderRadius:11, padding:"12px 13px", marginTop:10 }}>
-                      <div style={{ display:"flex", gap:13, alignItems:"center", flexWrap:"wrap" }}>
-                        <div id={`rei-qr-${l.id}`} style={{ lineHeight:0, background:"#fff", padding:7, borderRadius:8, border:`1px solid ${theme.line}`, flexShrink:0 }}>
-                          <QRCodeSVG value={url} size={96} level="M" marginSize={2} />
-                        </div>
-                        <div style={{ flex:"1 1 180px", minWidth:0 }}>
-                          <div style={{ fontSize:11.5, fontWeight:800, color: theme.mut, textTransform:"uppercase", letterSpacing:0.5 }}>
-                            Last {l.window_days} days
-                          </div>
-                          <div style={{ fontSize:12, color: theme.ink2, wordBreak:"break-all", fontFamily:"ui-monospace, Consolas, monospace", marginTop:3 }}>
-                            {url}
-                          </div>
-                        </div>
-                      </div>
-                      <div style={{ display:"flex", gap:6, flexWrap:"wrap", marginTop:10 }}>
-                        <button onClick={() => {
-                          const svg = document.getElementById(`rei-qr-${l.id}`)?.innerHTML || "";
-                          printReiPoster(currentOrg?.name, url, svg);
-                        }} style={addBtnT(true)}>Print poster</button>
-                        <button onClick={() => {
-                          navigator.clipboard?.writeText(url)
-                            .then(() => showToast("Link copied.", "success"))
-                            .catch(() => showToast("Could not copy — select the link above."));
-                        }} style={softBtnT}>Copy link</button>
-                        <button onClick={() => window.open(url, "_blank")} style={softBtnT}>Preview</button>
-                        <button onClick={() => revokeReiLink(l.id)} style={{ ...softBtnT, color: theme.red }}>Revoke</button>
-                      </div>
-                    </div>
-                  );
-                })}
-
-                {reiLinks.some(l => l.revoked_at) && (
-                  <div style={{ ...noteT, color: theme.mut, marginTop:10 }}>
-                    {reiLinks.filter(l => l.revoked_at).length} revoked link
-                    {reiLinks.filter(l => l.revoked_at).length > 1 ? "s" : ""} — any poster printed from
-                    those shows nothing when scanned.
-                  </div>
+                {/* Plan changes are server-side only (Stripe webhook). Until Stripe is
+                    wired, upgrades go through email. */}
+                {!isPaidPro && (
+                  <a href="mailto:bryce@boomlog.app?subject=Upgrade%20to%20BoomLog%20Pro"
+                    style={{ ...softBtnT, background: theme.green, color:"#fff", textDecoration:"none" }}>
+                    Contact us to upgrade
+                  </a>
                 )}
               </div>
             )}
 
-            {/* Sheets export token — Pro */}
-            {isOwner && proLock(
-              <div style={{ ...cardT, padding: isMobile ? "10px 12px" : "14px 18px", marginBottom:10 }}>
-                <div style={{ ...sectionTitleT, marginBottom:6 }}>Sheets export</div>
-                <div style={{ ...noteT, marginBottom:12 }}>
-                  A token for the Google Sheet that pulls your TDA records. It replaces the
-                  email and password the Apps Script used to send — delete those from the script
-                  once you have switched, and change that password, since it has been sitting in
-                  the script.
+            {/* Farm Location */}
+            {isOwner && (
+              <div style={acctCardT}>
+                <div style={{ ...sectionTitleT, marginBottom:6 }}>Farm Location</div>
+                <div style={{ ...noteT, marginBottom:10 }}>
+                  Used for weather auto-fill on tickets. Enter a city, town, or postal code — works worldwide.
                 </div>
-
-                {exportTokens.filter(t => !t.revoked_at).length === 0 && (
-                  <button onClick={createExportToken} disabled={exportWorking} style={addBtnT(!exportWorking)}>
-                    {exportWorking ? "…" : "Create export token"}
-                  </button>
+                {currentOrg?.farm_zip && (
+                  <div style={{ fontSize: isMobile ? 13 : 12, color: theme.onGreen, fontWeight:600, marginBottom:8 }}>
+                    Current: {currentOrg.farm_zip}
+                    <span style={{ fontWeight:400, color: theme.mut, marginLeft:8, fontFamily: isMobile ? "'Space Grotesk',monospace" : "inherit" }}>
+                      ({parseFloat(currentOrg.farm_lat).toFixed(4)}, {parseFloat(currentOrg.farm_lng).toFixed(4)})
+                    </span>
+                  </div>
                 )}
+                <div style={{ display:"flex", gap:8, alignItems:"center" }}>
+                  <input
+                    value={farmZipDraft}
+                    onChange={e => setFarmZipDraft(e.target.value)}
+                    onKeyDown={e => e.key === "Enter" && saveFarmZip()}
+                    placeholder="e.g. Lyford, TX or 78560"
+                    style={{ ...inp, flex:1, fontSize: isMobile ? 16 : 13 }}
+                  />
+                  <button onClick={saveFarmZip} disabled={farmZipSaving || !farmZipDraft.trim()}
+                    style={addBtnT(!!farmZipDraft.trim())}>
+                    {farmZipSaving ? "Looking up…" : "Find Location"}
+                  </button>
+                </div>
+              </div>
+            )}
 
-                {exportTokens.filter(t => !t.revoked_at).map(t => {
-                  const shown = revealedToken === t.id;
-                  return (
-                    <div key={t.id} style={{ border:`1.5px solid ${theme.inputLine}`, borderRadius:11, padding:"12px 13px" }}>
-                      <div style={{ fontSize:11.5, fontWeight:800, color: theme.mut, textTransform:"uppercase", letterSpacing:0.5, marginBottom:5 }}>
-                        {t.last_used_at
-                          ? `Last used ${new Date(t.last_used_at).toLocaleString()}`
-                          : "Never used yet"}
-                      </div>
-                      <div style={{ fontSize:12, color: theme.ink2, wordBreak:"break-all", fontFamily:"ui-monospace, Consolas, monospace",
-                                    background: theme.fill, borderRadius:8, padding:"8px 10px" }}>
-                        {shown ? t.token : `${t.token.slice(0, 6)}${"•".repeat(24)}`}
-                      </div>
-                      <div style={{ display:"flex", gap:6, flexWrap:"wrap", marginTop:10 }}>
-                        <button onClick={() => {
-                          navigator.clipboard?.writeText(appsScriptSnippet(t.token))
-                            .then(() => showToast("Apps Script snippet copied.", "success"))
-                            .catch(() => showToast("Could not copy — reveal the token and copy it by hand."));
-                        }} style={addBtnT(true)}>Copy Apps Script snippet</button>
-                        <button onClick={() => setRevealedToken(shown ? null : t.id)} style={softBtnT}>
-                          {shown ? "Hide" : "Reveal"}
-                        </button>
-                        <button onClick={() => revokeExportToken(t.id)} style={{ ...softBtnT, color: theme.red }}>Revoke</button>
-                      </div>
-                    </div>
-                  );
-                })}
+            {/* Unit System */}
+            {isOwner && (
+              <div style={acctCardT}>
+                <div style={{ ...sectionTitleT, marginBottom:6 }}>Unit System</div>
+                <div style={{ ...noteT, marginBottom:10 }}>
+                  Sets the measurement system for all members of this org. Data is stored in imperial — metric is a display conversion.
+                </div>
+                <div style={{ display:"flex", gap: isMobile ? 8 : 6 }}>
+                  {[["imperial","Imperial (US)  —  ac, gal, °F, mph"],["metric","Metric (SI)  —  ha, L, °C, km/h"]].map(([val, label]) => (
+                    <button key={val}
+                      onClick={async () => {
+                        const { error } = await supabase.from("organizations").update({ unit_system: val }).eq("id", currentOrg.id);
+                        if (error) showToast("Failed to update: " + error.message);
+                        else setCurrentOrg(prev => ({ ...prev, unit_system: val }));
+                      }}
+                      style={{
+                        flex:1, padding:"11px 8px", cursor:"pointer", fontSize:13, fontWeight:700, fontFamily:"inherit", lineHeight:1.35,
+                        ...pillBtn(currentOrg?.unit_system === val), borderRadius:12,
+                      }}>
+                      {label}
+                    </button>
+                  ))}
+                </div>
               </div>
             )}
 
             {/* Crops */}
             {isOwner && (
-              <div style={{ ...cardT, padding: isMobile ? "10px 12px" : "14px 18px", marginBottom:10 }}>
+              <div style={acctCardT}>
                 <div style={{ ...sectionTitleT, marginBottom:6 }}>Crops</div>
                 <div style={{ ...noteT, marginBottom:10 }}>
                   Check every crop your operation grows — these appear as quick-select buttons on new tickets.
@@ -8697,35 +8652,9 @@ export default function App() {
               </div>
             )}
 
-            {/* Unit System */}
-            {isOwner && (
-              <div style={{ ...cardT, padding: isMobile ? "10px 12px" : "14px 18px", marginBottom:10 }}>
-                <div style={{ ...sectionTitleT, marginBottom:6 }}>Unit System</div>
-                <div style={{ ...noteT, marginBottom:10 }}>
-                  Sets the measurement system for all members of this org. Data is stored in imperial — metric is a display conversion.
-                </div>
-                <div style={{ display:"flex", gap: isMobile ? 8 : 6 }}>
-                  {[["imperial","Imperial (US)  —  ac, gal, °F, mph"],["metric","Metric (SI)  —  ha, L, °C, km/h"]].map(([val, label]) => (
-                    <button key={val}
-                      onClick={async () => {
-                        const { error } = await supabase.from("organizations").update({ unit_system: val }).eq("id", currentOrg.id);
-                        if (error) showToast("Failed to update: " + error.message);
-                        else setCurrentOrg(prev => ({ ...prev, unit_system: val }));
-                      }}
-                      style={{
-                        flex:1, padding:"11px 8px", cursor:"pointer", fontSize:13, fontWeight:700, fontFamily:"inherit", lineHeight:1.35,
-                        ...pillBtn(currentOrg?.unit_system === val), borderRadius:12,
-                      }}>
-                      {label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-
             {/* Operation Features — opt-in specialty tools */}
             {isOwner && (
-              <div style={{ ...cardT, padding: isMobile ? "10px 12px" : "14px 18px", marginBottom:10 }}>
+              <div style={acctCardT}>
                 <div style={{ ...sectionTitleT, marginBottom:6 }}>Operation Features</div>
                 <div style={{ ...noteT, marginBottom:10 }}>
                   Turn on specialty tools for your operation. They apply to everyone in this org; turned-off tools stay hidden.
@@ -8754,62 +8683,12 @@ export default function App() {
                 })}
               </div>
             )}
+            </div>)}
 
-            {/* Farm Location */}
-            {isOwner && (
-              <div style={{ ...cardT, padding: isMobile ? "10px 12px" : "14px 18px", marginBottom:10 }}>
-                <div style={{ ...sectionTitleT, marginBottom:6 }}>Farm Location</div>
-                <div style={{ ...noteT, marginBottom:10 }}>
-                  Used for weather auto-fill on tickets. Enter a city, town, or postal code — works worldwide.
-                </div>
-                {currentOrg?.farm_zip && (
-                  <div style={{ fontSize: isMobile ? 13 : 12, color: theme.onGreen, fontWeight:600, marginBottom:8 }}>
-                    Current: {currentOrg.farm_zip}
-                    <span style={{ fontWeight:400, color: theme.mut, marginLeft:8, fontFamily: isMobile ? "'Space Grotesk',monospace" : "inherit" }}>
-                      ({parseFloat(currentOrg.farm_lat).toFixed(4)}, {parseFloat(currentOrg.farm_lng).toFixed(4)})
-                    </span>
-                  </div>
-                )}
-                <div style={{ display:"flex", gap:8, alignItems:"center" }}>
-                  <input
-                    value={farmZipDraft}
-                    onChange={e => setFarmZipDraft(e.target.value)}
-                    onKeyDown={e => e.key === "Enter" && saveFarmZip()}
-                    placeholder="e.g. Lyford, TX or 78560"
-                    style={{ ...inp, flex:1, fontSize: isMobile ? 16 : 13 }}
-                  />
-                  <button onClick={saveFarmZip} disabled={farmZipSaving || !farmZipDraft.trim()}
-                    style={addBtnT(!!farmZipDraft.trim())}>
-                    {farmZipSaving ? "Looking up…" : "Find Location"}
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {/* Org plan */}
-            {isOwner && (
-              <div style={{ ...cardT, padding: isMobile ? "10px 12px" : "14px 18px", marginBottom:10, display:"flex", alignItems:"center", justifyContent:"space-between", flexWrap:"wrap", gap:8 }}>
-                <div>
-                  <div style={{ ...sectionTitleT, marginBottom:2 }}>Organization Plan</div>
-                  <div style={{ fontSize: isMobile ? 12 : 11, color: theme.mut }}>
-                    {isPaidPro ? "⭐ Pro — all members have Pro access"
-                      : trialLeft > 0 ? `⭐ Pro trial — ${trialLeft} day${trialLeft === 1 ? "" : "s"} left. AI tools are capped at 25 requests a day during the trial. After it ends, Pro features lock and every record stays.`
-                      : "Free — upgrade to give all members Pro access"}
-                  </div>
-                </div>
-                {/* Plan changes are server-side only (Stripe webhook). Until Stripe is
-                    wired, upgrades go through email. */}
-                {!isPaidPro && (
-                  <a href="mailto:bryce@boomlog.app?subject=Upgrade%20to%20BoomLog%20Pro"
-                    style={{ ...softBtnT, background: theme.green, color:"#fff", textDecoration:"none" }}>
-                    Contact us to upgrade
-                  </a>
-                )}
-              </div>
-            )}
-
+            {acctHead("team", "Team", "Members and invites")}
+            {(!isMobile || acctOpen.team) && (<div style={acctColsT}>
             {/* Members list */}
-            <div style={{ ...cardT, padding: isMobile ? "10px 10px" : "14px 16px", marginBottom:10 }}>
+            <div style={acctCardT}>
               <div style={sectionTitleT}>Members</div>
               {/* Mobile: one row per member instead of a table, so the role picker
                   can be full size (16px — iOS zooms on smaller inputs). */}
@@ -8895,7 +8774,7 @@ export default function App() {
 
             {/* Invite form — owner only, Pro */}
             {isOwner && proLock(
-              <div style={{ ...cardT, padding: isMobile ? "10px 12px" : "14px 18px" }}>
+              <div style={acctCardT}>
                 <div style={sectionTitleT}>Invite Someone</div>
                 <div style={{ ...noteT, marginBottom:12 }}>
                   Enter their email below, then send them the app link. When they sign up, they will automatically join <strong>{currentOrg?.name}</strong> and see all shared data.
@@ -8954,9 +8833,12 @@ export default function App() {
                 </div>
               </div>
             )}
+            </div>)}
 
+            {acctHead("records", "Records & sharing", "Reports, Sheets export, re-entry posting")}
+            {(!isMobile || acctOpen.records) && (<div style={acctColsT}>
             {/* Reporting — the TDA report of every record is free; date ranges and CSV are Pro */}
-            <div style={{...cardT, padding: isMobile ? "10px 12px" : "14px 18px", marginTop:12}}>
+            <div style={acctCardT}>
               <div style={sectionTitleT}>Reports</div>
               {!isPro && (
                 <div style={{ ...noteT, marginBottom:8 }}>
@@ -8999,9 +8881,262 @@ export default function App() {
               </div>
             </div>
 
+            {/* Sheets export token — Pro */}
+            {isOwner && proLock(
+              <div style={acctCardT}>
+                <div style={{ ...sectionTitleT, marginBottom:6 }}>Sheets export</div>
+                <div style={{ ...noteT, marginBottom:12 }}>
+                  A token for the Google Sheet that pulls your TDA records. It replaces the
+                  email and password the Apps Script used to send — delete those from the script
+                  once you have switched, and change that password, since it has been sitting in
+                  the script.
+                </div>
+
+                {exportTokens.filter(t => !t.revoked_at).length === 0 && (
+                  <button onClick={createExportToken} disabled={exportWorking} style={addBtnT(!exportWorking)}>
+                    {exportWorking ? "…" : "Create export token"}
+                  </button>
+                )}
+
+                {exportTokens.filter(t => !t.revoked_at).map(t => {
+                  const shown = revealedToken === t.id;
+                  return (
+                    <div key={t.id} style={{ border:`1.5px solid ${theme.inputLine}`, borderRadius:11, padding:"12px 13px" }}>
+                      <div style={{ fontSize:11.5, fontWeight:800, color: theme.mut, textTransform:"uppercase", letterSpacing:0.5, marginBottom:5 }}>
+                        {t.last_used_at
+                          ? `Last used ${new Date(t.last_used_at).toLocaleString()}`
+                          : "Never used yet"}
+                      </div>
+                      <div style={{ fontSize:12, color: theme.ink2, wordBreak:"break-all", fontFamily:"ui-monospace, Consolas, monospace",
+                                    background: theme.fill, borderRadius:8, padding:"8px 10px" }}>
+                        {shown ? t.token : `${t.token.slice(0, 6)}${"•".repeat(24)}`}
+                      </div>
+                      <div style={{ display:"flex", gap:6, flexWrap:"wrap", marginTop:10 }}>
+                        <button onClick={() => {
+                          navigator.clipboard?.writeText(appsScriptSnippet(t.token))
+                            .then(() => showToast("Apps Script snippet copied.", "success"))
+                            .catch(() => showToast("Could not copy — reveal the token and copy it by hand."));
+                        }} style={addBtnT(true)}>Copy Apps Script snippet</button>
+                        <button onClick={() => setRevealedToken(shown ? null : t.id)} style={softBtnT}>
+                          {shown ? "Hide" : "Reveal"}
+                        </button>
+                        <button onClick={() => revokeExportToken(t.id)} style={{ ...softBtnT, color: theme.red }}>Revoke</button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* Field re-entry posting (public QR) — Pro */}
+            {isOwner && proLock(
+              <div style={acctCardT}>
+                <div style={{ ...sectionTitleT, marginBottom:6 }}>Field re-entry posting</div>
+                <div style={{ ...noteT, marginBottom:12 }}>
+                  A QR code for the field gate. Anyone who scans it sees which fields are still
+                  restricted and when each becomes safe — recalculated live, no login. The link
+                  reaches that posting and nothing else in BoomLog.
+                </div>
+
+                {/* Emergency and regulator contacts — required on the display next to
+                    the application information, so a worker who needs them has them. */}
+                {(() => {
+                  const saved = currentOrg?.posting_contacts || {};
+                  const pc    = contactDraft ?? { medical: saved.medical || {}, agency: saved.agency || {} };
+                  const set   = (group, key, value) =>
+                    setContactDraft({ ...pc, [group]: { ...pc[group], [key]: value } });
+                  const filled = g => ["name","address","phone"].every(k => (pc[g]?.[k] || "").trim());
+                  const field = (group, key, label, placeholder) => (
+                    <div style={{ marginBottom:6 }}>
+                      <label style={{ ...labelT, fontSize:10, marginBottom:3 }}>{label}</label>
+                      <input value={pc[group]?.[key] || ""} onChange={e => set(group, key, e.target.value)}
+                        placeholder={placeholder} style={{ ...inp, padding:"8px 10px", fontSize: isMobile ? 16 : 13 }} />
+                    </div>
+                  );
+                  return (
+                    <div style={{ background: (filled("medical") && filled("agency")) ? theme.fill : theme.tintAmber,
+                                  border:`1.5px solid ${(filled("medical") && filled("agency")) ? theme.inputLine : theme.amber}`,
+                                  borderRadius:10, padding:"10px 12px", marginBottom:12 }}>
+                      <div style={{ fontSize:12.5, fontWeight:800, color:(filled("medical") && filled("agency")) ? theme.ink2 : theme.amber, marginBottom:6 }}>
+                        {(filled("medical") && filled("agency")) ? "Posting contacts" : "Add the posting contacts"}
+                      </div>
+                      <div style={{ ...noteT, marginBottom:9 }}>
+                        The display has to show a nearby operating medical facility and your state
+                        pesticide regulator. BoomLog leaves both blank until you fill them in — a
+                        guessed number on an emergency display is worse than none.
+                      </div>
+                      <div style={{ fontSize:11, fontWeight:800, color: theme.ink2, textTransform:"uppercase", letterSpacing:"0.06em", marginBottom:5 }}>
+                        Emergency medical
+                      </div>
+                      {field("medical", "name",    "Facility",  "e.g. Valley Regional Medical Center")}
+                      {field("medical", "address", "Address",   "Street, city, state")}
+                      {field("medical", "phone",   "Phone",     "Including area code")}
+                      <div style={{ fontSize:11, fontWeight:800, color: theme.ink2, textTransform:"uppercase", letterSpacing:"0.06em", margin:"10px 0 5px" }}>
+                        State pesticide regulator
+                      </div>
+                      {field("agency", "name",    "Agency",  "e.g. Texas Department of Agriculture")}
+                      {field("agency", "address", "Address", "Street, city, state")}
+                      {field("agency", "phone",   "Phone",   "Including area code")}
+                      {contactDraft && (
+                        <div style={{ display:"flex", gap:8, marginTop:9 }}>
+                          <button onClick={() => setContactDraft(null)} style={{ ...softBtnT, flex:1, padding:"10px 0", fontSize:13, color: theme.ink2 }}>Cancel</button>
+                          <button onClick={() => saveOrgContacts(pc)} disabled={contactSaving} style={{
+                            ...softBtnT, flex:1, padding:"10px 0", fontSize:13, background: theme.header, color:"#fff",
+                          }}>{contactSaving ? "…" : "Save contacts"}</button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
+
+                {/* Time zone — required, because re-entry is wall-clock on the farm */}
+                <div style={{ background: currentOrg?.timezone ? theme.fill : theme.tintAmber,
+                              border: `1.5px solid ${currentOrg?.timezone ? theme.inputLine : theme.amber}`,
+                              borderRadius:10, padding:"10px 12px", marginBottom:12 }}>
+                  <div style={{ fontSize:12.5, fontWeight:800, color: currentOrg?.timezone ? theme.ink2 : theme.amber, marginBottom:6 }}>
+                    {currentOrg?.timezone ? `Farm time zone · ${currentOrg.timezone}` : "Set your farm time zone"}
+                  </div>
+                  {!currentOrg?.timezone && (
+                    <div style={{ ...noteT, marginBottom:8 }}>
+                      Re-entry intervals are clock time on the farm. Without this, every time on
+                      the posting would be computed in UTC and read hours off.
+                    </div>
+                  )}
+                  <div style={{ display:"flex", gap:6, flexWrap:"wrap" }}>
+                    <select
+                      value={tzDraft || currentOrg?.timezone || BROWSER_TZ}
+                      onChange={e => setTzDraft(e.target.value)}
+                      style={{ ...inp, flex:"1 1 180px", minWidth:0, fontSize: isMobile ? 16 : 13, padding:"8px 10px" }}
+                    >
+                      {TIMEZONES.map(tz => <option key={tz} value={tz}>{tz}</option>)}
+                    </select>
+                    <button
+                      onClick={() => saveOrgTimezone(tzDraft || BROWSER_TZ)}
+                      disabled={tzSaving || (!tzDraft && !!currentOrg?.timezone)}
+                      style={addBtnT(!tzSaving && (!!tzDraft || !currentOrg?.timezone))}
+                    >
+                      {tzSaving ? "…" : currentOrg?.timezone ? "Change" : "Save"}
+                    </button>
+                  </div>
+                </div>
+
+                <div style={{ display:"flex", gap:6, alignItems:"flex-end", flexWrap:"wrap", marginBottom:4 }}>
+                  <div style={{ flex:"1 1 130px", minWidth:0 }}>
+                    <label style={{ ...labelT, marginBottom:5 }}>Show the last</label>
+                    <select value={reiWindowDays} onChange={e => setReiWindowDays(Number(e.target.value))}
+                      style={{ ...inp, fontSize: isMobile ? 16 : 13, padding:"8px 10px" }}>
+                      {[7, 14, 30, 60, 90].map(d => <option key={d} value={d}>{d} days</option>)}
+                    </select>
+                  </div>
+                  <button onClick={createReiLink} disabled={reiWorking || !currentOrg?.timezone}
+                    style={addBtnT(!reiWorking && !!currentOrg?.timezone)}>
+                    {reiWorking ? "…" : "Create posting link"}
+                  </button>
+                </div>
+
+                {reiLinks.filter(l => !l.revoked_at).map(l => {
+                  const url = reiPostingUrl(l.token);
+                  return (
+                    <div key={l.id} style={{ border:`1.5px solid ${theme.inputLine}`, borderRadius:11, padding:"12px 13px", marginTop:10 }}>
+                      <div style={{ display:"flex", gap:13, alignItems:"center", flexWrap:"wrap" }}>
+                        <div id={`rei-qr-${l.id}`} style={{ lineHeight:0, background:"#fff", padding:7, borderRadius:8, border:`1px solid ${theme.line}`, flexShrink:0 }}>
+                          <QRCodeSVG value={url} size={96} level="M" marginSize={2} />
+                        </div>
+                        <div style={{ flex:"1 1 180px", minWidth:0 }}>
+                          <div style={{ fontSize:11.5, fontWeight:800, color: theme.mut, textTransform:"uppercase", letterSpacing:0.5 }}>
+                            Last {l.window_days} days
+                          </div>
+                          <div style={{ fontSize:12, color: theme.ink2, wordBreak:"break-all", fontFamily:"ui-monospace, Consolas, monospace", marginTop:3 }}>
+                            {url}
+                          </div>
+                        </div>
+                      </div>
+                      <div style={{ display:"flex", gap:6, flexWrap:"wrap", marginTop:10 }}>
+                        <button onClick={() => {
+                          const svg = document.getElementById(`rei-qr-${l.id}`)?.innerHTML || "";
+                          printReiPoster(currentOrg?.name, url, svg);
+                        }} style={addBtnT(true)}>Print poster</button>
+                        <button onClick={() => {
+                          navigator.clipboard?.writeText(url)
+                            .then(() => showToast("Link copied.", "success"))
+                            .catch(() => showToast("Could not copy — select the link above."));
+                        }} style={softBtnT}>Copy link</button>
+                        <button onClick={() => window.open(url, "_blank")} style={softBtnT}>Preview</button>
+                        <button onClick={() => revokeReiLink(l.id)} style={{ ...softBtnT, color: theme.red }}>Revoke</button>
+                      </div>
+                    </div>
+                  );
+                })}
+
+                {reiLinks.some(l => l.revoked_at) && (
+                  <div style={{ ...noteT, color: theme.mut, marginTop:10 }}>
+                    {reiLinks.filter(l => l.revoked_at).length} revoked link
+                    {reiLinks.filter(l => l.revoked_at).length > 1 ? "s" : ""} — any poster printed from
+                    those shows nothing when scanned.
+                  </div>
+                )}
+              </div>
+            )}
+            </div>)}
+
+            {acctHead("app", "App", "Appearance and setup guide")}
+            {(!isMobile || acctOpen.app) && (<div style={acctColsT}>
+            {/* Appearance */}
+            <div style={acctCardT}>
+              <div style={{ ...sectionTitleT, marginBottom:10 }}>Appearance</div>
+              <div style={{ display:"flex", alignItems:"center", justifyContent:"space-between", marginBottom:12 }}>
+                <span style={{ fontSize:13, fontWeight:600, color: theme.ink }}>Dark mode</span>
+                <button onClick={() => setDarkMode(d => !d)} style={{
+                  width:46, height:26, borderRadius:13, border:"none", cursor:"pointer", position:"relative",
+                  background: darkMode ? theme.green : (theme.dash), transition:"background 0.15s",
+                }}>
+                  <span style={{
+                    position:"absolute", top:2, left: darkMode ? 22 : 2, width:22, height:22, borderRadius:"50%",
+                    background: theme.card, boxShadow:"0 1px 3px rgba(0,0,0,0.3)", transition:"left 0.15s",
+                  }} />
+                </button>
+              </div>
+              <div style={{ fontSize:13, fontWeight:600, color: theme.ink, marginBottom:8 }}>Accent color</div>
+              <div style={{ display:"flex", gap: isMobile ? 12 : 8, padding: isMobile ? "0 4px" : 0 }}>
+                {ACCENTS.map(c => (
+                  // Mobile: selection is a ring in the ink color (a #333 border vanishes in dark mode).
+                  <button key={c} onClick={() => setAccent(c)} title={c} aria-label={`Accent ${c}`} style={{
+                    width:34, height:34, borderRadius:"50%", background:c, cursor:"pointer", border:"none",
+                    boxShadow: accent === c ? `0 0 0 3px ${theme.card}, 0 0 0 5px ${theme.ink}` : "none",
+                  }} />
+                ))}
+              </div>
+            </div>
+
+            {/* Setup guide — the way back in once the wizard is finished or the
+                checklist dismissed, so neither is a one-way door. */}
+            {isOwner && (
+              <div style={acctCardT}>
+                <div style={{ ...sectionTitleT, marginBottom:6 }}>Setup Guide</div>
+                <div style={{ ...noteT, marginBottom:10 }}>
+                  Run through the farm basics again, or bring back the Get Started checklist on your Tickets screen.
+                </div>
+                <div style={{ display:"flex", gap:8, flexWrap:"wrap" }}>
+                  <button onClick={() => setWizardOpen(true)} style={softBtnT}>Run setup guide</button>
+                  {orgFeatures.setupHidden && !setupComplete && (
+                    <button onClick={() => markSetupDone({ setupHidden: false })} style={softBtnT}>
+                      Show the checklist
+                    </button>
+                  )}
+                </div>
+                {!setupComplete && (
+                  <div style={{ ...noteT, marginTop:9 }}>
+                    {setupSteps.filter(s => !s.done).length} of {setupSteps.length} steps still to do.
+                  </div>
+                )}
+              </div>
+            )}
+            </div>)}
+
+            <div style={{ height: isMobile ? 14 : 18 }} />
             {/* Danger Zone */}
             {isOwner && (
-              <div style={{ ...cardT, padding:"10px 12px", marginTop:12, border:`1.5px solid ${theme.red}` }}>
+              <div style={{ ...acctCardT, border:`1px solid ${theme.red}` }}>
                 <div style={{ ...sectionTitleT, color: theme.red, marginBottom:4 }}>⚠ Danger Zone</div>
                 <div style={{ fontSize:12, color: theme.red, marginBottom:14, fontWeight:600 }}>
                   These actions permanently delete data and cannot be undone.
@@ -9011,8 +9146,8 @@ export default function App() {
                   { key:"fields",    label:"Reset Field Library",    desc:"Deletes all fields and their boundaries for this org." },
                   { key:"chemicals", label:"Reset Chemical Library",  desc:"Deletes all chemicals for this org." },
                   { key:"account",   label:"Reset Entire Account",    desc:"Deletes all fields, chemicals, tickets, equipment, applicators, and pests for this org." },
-                ].map(({ key, label, desc }) => (
-                  <div key={key} style={{ marginBottom:12, paddingBottom:12, borderBottom: `1px solid ${theme.divider}` }}>
+                ].map(({ key, label, desc }, i, all) => (
+                  <div key={key} style={i === all.length - 1 ? undefined : { marginBottom:12, paddingBottom:12, borderBottom: `1px solid ${theme.divider}` }}>
                     <div style={{ display:"flex", justifyContent:"space-between", alignItems:"flex-start", gap:12, flexWrap: isMobile ? "nowrap" : "wrap" }}>
                       <div style={{ minWidth:0 }}>
                         <div style={{ fontWeight:700, fontSize: isMobile ? 14 : 13, color: theme.ink }}>{label}</div>
@@ -9055,7 +9190,6 @@ export default function App() {
                 ))}
               </div>
             )}
-            </div>
           </div>
         )}
 
