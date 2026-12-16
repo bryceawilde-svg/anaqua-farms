@@ -3518,7 +3518,6 @@ export default function App() {
   const [editingChemId,   setEditingChemId]   = useState(null);
   const [editChemDraft,   setEditChemDraft]   = useState({});
   const [addChemOpen,     setAddChemOpen]     = useState(false);
-  const [cabScoutOpen,    setCabScoutOpen]    = useState(false);  // "Log scouting" from the cab
   // The + button's page has a Ticket / Scouting switch at the top; it starts on Ticket each time.
   const [newMode,         setNewMode]         = useState("ticket");
   useEffect(() => { if (view !== "form") setNewMode("ticket"); }, [view]);
@@ -4308,16 +4307,6 @@ export default function App() {
         )}
 
         {/* ══ APPLICATOR VIEW ══════════════════════════════════════════════════════ */}
-        {view === "applicator" && !cabDetailOpen && (
-          <button onClick={() => setCabScoutOpen(true)} style={{
-            width:"100%", border:`1.5px dashed ${theme.dash}`, borderRadius:13, padding:12, marginBottom:10,
-            background: theme.card, color: theme.onGreen, fontSize:14, fontWeight:800, cursor:"pointer", fontFamily:"inherit",
-          }}>+ Log scouting</button>
-        )}
-        {cabScoutOpen && (
-          <ScoutingForm fields={fieldLibrary} pests={pestLibrary} orgId={currentOrg?.id} theme={theme} isMobile={isMobile}
-            styles={{ cardT, inp, sel, labelT, softBtnT, addBtnT }} showToast={showToast} onClose={() => setCabScoutOpen(false)} />
-        )}
         {view === "applicator" && (
           <ApplicatorView
             tickets={tickets.filter(t => t.team_view).slice().reverse()}
