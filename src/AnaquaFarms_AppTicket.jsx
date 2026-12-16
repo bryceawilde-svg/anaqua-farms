@@ -2016,18 +2016,22 @@ export default function App() {
   const noteT = { fontSize:12.5, color: theme.ink2, lineHeight:1.45 };
   // Mobile secondary button (Rename, Cancel, CSV…).
   const softBtnT = { background: theme.fill, color: theme.ink2, border:"none", borderRadius:10, padding:"8px 13px", cursor:"pointer", fontSize:13, fontWeight:700, whiteSpace:"nowrap", fontFamily:"inherit" };
-  // Stand-in for a Pro feature on the free plan: says what it is and how to get it.
-  const proGate = (title, body, extra = {}) => (
-    <div style={{ ...cardT, padding: isMobile ? "12px 14px" : "16px 18px", marginBottom:10, ...extra }}>
-      <div style={{ display:"flex", alignItems:"center", justifyContent:"space-between", gap:8, marginBottom:6 }}>
-        <div style={{ ...sectionTitleT, marginBottom:0 }}>{title}</div>
-        <span style={{ background: theme.tintGreen, color: theme.onGreen, borderRadius:99, padding:"3px 10px", fontSize:11.5, fontWeight:800, whiteSpace:"nowrap" }}>🔒 Pro</span>
-      </div>
-      <div style={{ ...noteT, marginBottom:12 }}>{body}</div>
+  // A Pro feature on the free plan: shown as it is, grayed out and unclickable,
+  // under a strip that says it's Pro and how to get it. `inert` also keeps it out
+  // of keyboard focus. Opacity only (no filter) so fixed-position children inside
+  // still place against the viewport.
+  const proStrip = (
+    <div style={{ display:"flex", alignItems:"center", justifyContent:"space-between", gap:10, flexWrap:"wrap",
+      background: theme.tintGreen, color: theme.onGreen, borderRadius:12, padding:"8px 12px", marginBottom:8, fontSize:13, fontWeight:700 }}>
+      <span>🔒 Pro feature</span>
       <a href="mailto:bryce@boomlog.app?subject=Upgrade%20to%20BoomLog%20Pro"
-        style={{ ...softBtnT, display:"inline-block", background: theme.green, color:"#fff", textDecoration:"none" }}>
-        Contact us to upgrade
-      </a>
+        style={{ color: theme.onGreen, fontWeight:800, textDecoration:"underline" }}>Contact us to upgrade</a>
+    </div>
+  );
+  const proLock = (node, noStrip = false) => isPro ? node : (
+    <div style={{ marginBottom:10 }}>
+      {!noStrip && proStrip}
+      <div inert aria-disabled="true" style={{ opacity:0.45, pointerEvents:"none", userSelect:"none" }}>{node}</div>
     </div>
   );
   // Mobile status badge (import review: auto / suggested / new / add / replace …).
@@ -4359,12 +4363,9 @@ export default function App() {
 
         {/* ══ APPLICATOR VIEW ══════════════════════════════════════════════════════ */}
         {view === "applicator" && !isPro && (
-          <div style={{ padding: isMobile ? "14px 14px 120px" : 0, maxWidth:640 }}>
-            {proGate("Cab app",
-              "Send tickets to the applicator's phone: the queued jobs, the mix sheet, and a field list they check off as they spray. Works with no signal and syncs when it comes back. On the free plan, record application times on each ticket from the Tickets screen.")}
-          </div>
+          <div style={{ padding: isMobile ? "14px 14px 0" : "0 0 4px" }}>{proStrip}</div>
         )}
-        {view === "applicator" && isPro && (
+        {view === "applicator" && proLock(
           <ApplicatorView
             tickets={tickets.filter(t => t.team_view).slice().reverse()}
             fieldLibrary={fieldLibrary}
@@ -4392,7 +4393,7 @@ export default function App() {
             topInset={isMobile ? headerH : 0}
             bottomInset={isMobile && !isViewer ? "calc(58px + max(22px, env(safe-area-inset-bottom)))" : "env(safe-area-inset-bottom)"}
           />
-        )}
+        , true)}
 
         {/* ══ NEW: Ticket / Scouting switch ══════════════════════════════════════ */}
         {view === "form" && !editingId && (
@@ -5646,13 +5647,14 @@ export default function App() {
                         : <span style={{ background: theme.fill, color: theme.mut, borderRadius:7, padding:"3px 8px", fontSize:11, fontWeight:700, whiteSpace:"nowrap" }}>Planned</span>}
                     </span>
                     <span style={{ display:"flex", justifyContent:"flex-end" }}>
-                      {isOwner && isPro && !allDates ? (
+                      {isOwner && !allDates ? (
                         <button
-                          onClick={e => { e.stopPropagation(); toggleTeamView(t.id, t.team_view); }}
-                          title={t.team_view ? "In cab queue — click to remove" : "Add to cab queue"}
+                          disabled={!isPro}
+                          onClick={e => { e.stopPropagation(); if (isPro) toggleTeamView(t.id, t.team_view); }}
+                          title={!isPro ? "Cab queue — Pro feature" : t.team_view ? "In cab queue — click to remove" : "Add to cab queue"}
                           aria-label={t.team_view ? "Remove from cab queue" : "Add to cab queue"}
                           style={{
-                            width:30, height:30, borderRadius:9, border:"none", cursor:"pointer", padding:0,
+                            width:30, height:30, borderRadius:9, border:"none", cursor: isPro ? "pointer" : "not-allowed", padding:0, opacity: isPro ? 1 : 0.4,
                             background: t.team_view ? theme.green : theme.fill,
                             color:      t.team_view ? "#fff"      : theme.ink2,
                             display:"flex", alignItems:"center", justifyContent:"center",
@@ -5674,16 +5676,17 @@ export default function App() {
                     <div style={isMobile
                       ? { padding:"10px 10px 12px", borderTop:`1px solid ${theme.divider}` }
                       : { padding:"4px 18px 18px 82px" }}>
-                      {isMobile && isOwner && isPro && !allDates && (
+                      {isMobile && isOwner && !allDates && (
                         <button
-                          onClick={() => toggleTeamView(t.id, t.team_view)}
+                          disabled={!isPro}
+                          onClick={() => { if (isPro) toggleTeamView(t.id, t.team_view); }}
                           style={{
-                            width:"100%", padding:9, borderRadius:11, border:"none", cursor:"pointer",
+                            width:"100%", padding:9, borderRadius:11, border:"none", cursor: isPro ? "pointer" : "not-allowed", opacity: isPro ? 1 : 0.4,
                             marginBottom:9, fontSize:13, fontWeight:700,
                             background: t.team_view ? theme.tintGreen : theme.header,
                             color: t.team_view ? theme.onGreen : "#fff",
                           }}
-                        >{t.team_view ? "✓ In cab queue" : "+ Add to cab queue"}</button>
+                        >{!isPro ? "🔒 Add to cab queue — Pro" : t.team_view ? "✓ In cab queue" : "+ Add to cab queue"}</button>
                       )}
 
                       {/* Summary row */}
@@ -8265,9 +8268,7 @@ export default function App() {
             </div>
 
             {/* Field re-entry posting (public QR) — Pro */}
-            {isOwner && !isPro && proGate("Field re-entry posting",
-              "A QR code for the field gate. Anyone who scans it sees which fields are still restricted and when each becomes safe, recalculated live, with no login.")}
-            {isOwner && isPro && (
+            {isOwner && proLock(
               <div style={{ ...cardT, padding: isMobile ? "10px 12px" : "14px 18px", marginBottom:10 }}>
                 <div style={{ ...sectionTitleT, marginBottom:6 }}>Field re-entry posting</div>
                 <div style={{ ...noteT, marginBottom:12 }}>
@@ -8417,9 +8418,7 @@ export default function App() {
             )}
 
             {/* Sheets export token — Pro */}
-            {isOwner && !isPro && proGate("Sheets export",
-              "Pull your TDA application records into a Google Sheet automatically.")}
-            {isOwner && isPro && (
+            {isOwner && proLock(
               <div style={{ ...cardT, padding: isMobile ? "10px 12px" : "14px 18px", marginBottom:10 }}>
                 <div style={{ ...sectionTitleT, marginBottom:6 }}>Sheets export</div>
                 <div style={{ ...noteT, marginBottom:12 }}>
@@ -8721,9 +8720,7 @@ export default function App() {
             </div>
 
             {/* Invite form — owner only, Pro */}
-            {isOwner && !isPro && proGate("Invite your crew",
-              "Add licensed applicators and operators to your farm. They sign in on their own phones, see the cab queue, and mark fields off as they spray.")}
-            {isOwner && isPro && (
+            {isOwner && proLock(
               <div style={{ ...cardT, padding: isMobile ? "10px 12px" : "14px 18px" }}>
                 <div style={sectionTitleT}>Invite Someone</div>
                 <div style={{ ...noteT, marginBottom:12 }}>
@@ -8785,9 +8782,7 @@ export default function App() {
             )}
 
             {/* Reporting — Pro */}
-            {!isPro && proGate("Reports",
-              "Download your application records as a CSV or a Texas TDA pesticide application report for any date range.", { marginTop:12 })}
-            {isPro && (
+            {proLock(
             <div style={{...cardT, padding: isMobile ? "10px 12px" : "14px 18px", marginTop:12}}>
               <div style={sectionTitleT}>Reports</div>
               <div style={{ display:"flex", alignItems:"center", gap:4, marginBottom:8 }}>
