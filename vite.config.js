@@ -37,6 +37,25 @@ export default defineConfig({
         // The app manages its own data sync via realtime + polling.
         runtimeCaching: [
           {
+            // Photos and maps on tickets and scouting. A signed URL changes its token,
+            // so the cache key drops the query: the same photo is downloaded once,
+            // then shown from the phone, offline too.
+            urlPattern: /\/storage\/v1\/object\/sign\/attachments\//,
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'attachments',
+              expiration: { maxEntries: 400, maxAgeSeconds: 90 * 24 * 60 * 60 },
+              cacheableResponse: { statuses: [0, 200] },
+              plugins: [{
+                cacheKeyWillBeUsed: async ({ request }) => {
+                  const u = new URL(request.url);
+                  u.search = '';
+                  return u.href;
+                },
+              }],
+            },
+          },
+          {
             urlPattern: /arcgisonline\.com/,
             handler: 'CacheFirst',
             options: {
