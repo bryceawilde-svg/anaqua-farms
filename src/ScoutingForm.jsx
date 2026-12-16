@@ -4,9 +4,11 @@ import { PRESSURES } from "./utils/scouting";
 
 
 // "Log scouting": field, pest (from the pest library), pressure, note.
+// As a sheet by default; `inline` renders it as a page (the + button's Scouting tab),
+// where saving clears the pest, pressure and note but keeps the field, ready for the next.
 // Writes straight to Supabase like every other write in the app — there is no offline
 // queue, so with no signal it says so and keeps what was typed for a retry.
-export default function ScoutingForm({ fields, pests, orgId, theme, isMobile, styles, onClose, onSaved, showToast }) {
+export default function ScoutingForm({ fields, pests, orgId, theme, isMobile, styles, onClose, onSaved, showToast, inline = false }) {
   const { inp, sel, labelT } = styles;
   const [fieldId, setFieldId]   = useState(null);
   const [fieldQ, setFieldQ]     = useState("");
@@ -35,12 +37,15 @@ export default function ScoutingForm({ fields, pests, orgId, theme, isMobile, st
     }
     showToast(`Logged ${pest} on ${field.name}`, "success");
     onSaved?.(data);
+    if (inline) { setPest(""); setPressure(""); setNotes(""); return; }
     onClose();
   };
 
   const label = (text) => <label style={{ ...labelT, marginBottom: 6 }}>{text}</label>;
 
-  return (
+  const sheet = (body) => inline ? (
+    <div style={{ ...styles.cardT, padding: isMobile ? "14px 14px 16px" : "20px 22px", maxWidth: 560, width: "100%", boxSizing: "border-box" }}>{body}</div>
+  ) : (
     <div style={{ position: "fixed", inset: 0, zIndex: 1200, display: "flex", flexDirection: "column", justifyContent: isMobile ? "flex-end" : "center", alignItems: "center" }}>
       <div onClick={onClose} style={{ position: "absolute", inset: 0, background: "rgba(10,20,14,0.45)" }} />
       <div style={{
@@ -53,7 +58,13 @@ export default function ScoutingForm({ fields, pests, orgId, theme, isMobile, st
           <div style={{ fontSize: 19, fontWeight: 800, color: theme.ink }}>Log scouting</div>
           <button onClick={onClose} aria-label="Close" style={{ background: theme.fill, border: "none", width: 34, height: 34, borderRadius: 10, color: theme.ink2, fontSize: 20, lineHeight: 1, cursor: "pointer" }}>×</button>
         </div>
+        {body}
+      </div>
+    </div>
+  );
 
+  return sheet(
+      <>
         <div style={{ marginBottom: 16 }}>
           {label("Field")}
           {field ? (
@@ -124,7 +135,6 @@ export default function ScoutingForm({ fields, pests, orgId, theme, isMobile, st
             cursor: ready ? "pointer" : "default", background: ready ? theme.header : theme.fill, color: ready ? "#fff" : theme.mut,
           }}>{saving ? "Saving…" : "Save"}</button>
         </div>
-      </div>
-    </div>
+      </>
   );
 }
