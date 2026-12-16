@@ -86,6 +86,9 @@ export default function ApplicatorView({ tickets, fieldLibrary, onSaveFieldSched
   const [focusFieldId,      setFocusFieldId]      = useState(null);
   const [completedExpanded, setCompletedExpanded] = useState(false);
   const [reorderMode,       setReorderMode]       = useState(false);
+  // Save-for-later picking: the fields ticked to set aside.
+  const [laterMode,         setLaterMode]         = useState(false);
+  const [laterPick,         setLaterPick]         = useState([]);
   const [tapOrder,          setTapOrder]          = useState([]);  // field IDs in tapped sequence
   const [syncing,           setSyncing]           = useState(false);
 
@@ -283,10 +286,10 @@ export default function ApplicatorView({ tickets, fieldLibrary, onSaveFieldSched
   const pendingFields   = enriched.filter(f => !getEntry(f.id).actualTimeEnd && !getEntry(f.id).later);
   const laterFields     = enriched.filter(f => !getEntry(f.id).actualTimeEnd &&  getEntry(f.id).later);
   const completedFields = enriched.filter(f =>  getEntry(f.id).actualTimeEnd);
-  const setLater = (field, later) => {
-    const updated = schedule.map(fs => fs.id === field.id ? { ...fs, later } : fs);
+  const setLater = (ids, later) => {
+    const updated = schedule.map(fs => ids.includes(fs.id) ? { ...fs, later } : fs);
     onSaveFieldSchedule(t.id, updated);
-    if (later && focusFieldId === field.id) setFocusFieldId(null);
+    if (later && ids.includes(focusFieldId)) setFocusFieldId(null);
   };
   // The wind to judge drift by: recorded at Start, else the wind right now (ignored once
   // over 45 minutes old, e.g. offline), else the ticket's.
@@ -299,6 +302,18 @@ export default function ApplicatorView({ tickets, fieldLibrary, onSaveFieldSched
 
   const enterReorder = () => { setReorderMode(true); setTapOrder([]); };
   const exitReorder  = () => { setReorderMode(false); setTapOrder([]); };
+  // Fields not started yet that the wind right now blows toward a drift risk; they
+  // come ticked when picking fields to save for later.
+  const riskNow = (f) => {
+    const hz = driftHazards.filter(h => h.field_id === f.id);
+    return hz.length > 0 && hazardsAtRiskFor(hz, windFor(getEntry(f.id)).wind, mix).length > 0;
+  };
+  const enterLater = () => {
+    setLaterPick(pendingFields.filter(f => !getEntry(f.id).actualTimeStart && riskNow(f)).map(f => f.id));
+    setLaterMode(true); setFocusFieldId(null);
+  };
+  const exitLater = () => { setLaterMode(false); setLaterPick([]); };
+  const saveLater = () => { if (laterPick.length) setLater(laterPick, true); exitLater(); };
 
   const tapField = (fieldId) => {
     setTapOrder(prev =>
@@ -369,7 +384,7 @@ export default function ApplicatorView({ tickets, fieldLibrary, onSaveFieldSched
   // Desktop: boxes stack in the right-hand column beside the map.
   const boxMargin = isMobile ? "0 0 12px" : "0 0 14px";
   const remainingAc = pendingFields.reduce((sum, f) => sum + (parseFloat(f.acres) || 0), 0).toFixed(1);
-  const backToQueue = () => { setSelectedTicket(null); setFocusFieldId(null); setReorderMode(false); setTapOrder([]); };
+  const backToQueue = () => { setSelectedTicket(null); setFocusFieldId(null); setReorderMode(false); setTapOrder([]); setLaterMode(false); setLaterPick([]); };
   const sync = async () => { setSyncing(true); await onRefresh?.(); setSyncing(false); };
   const iconBtn = { width: 40, height: 40, flexShrink: 0, borderRadius: 11, border: "none", background: t_.fill, color: t_.onGreen,
     cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 18, fontWeight: 700, padding: 0 };
@@ -421,6 +436,8 @@ export default function ApplicatorView({ tickets, fieldLibrary, onSaveFieldSched
 
   const fieldsTitle = reorderMode
     ? `TAP IN SPRAY ORDER (${tapOrder.length}/${pendingFields.length})`
+    : laterMode
+    ? `TAP FIELDS TO SAVE FOR LATER (${laterPick.length})`
     : `FIELDS TO SPRAY${pendingFields.length > 0 ? ` (${pendingFields.length})` : " — ALL DONE ✓"}`;
 
   const headBtn = { padding: "5px 10px", fontSize: 11, fontWeight: 700, cursor: "pointer", fontFamily: "inherit",
@@ -428,8 +445,24 @@ export default function ApplicatorView({ tickets, fieldLibrary, onSaveFieldSched
 
   const fieldsControls = (
     <>
-      {pendingFields.length > 1 && !reorderMode && (
-        <button onPointerDown={stopDrag} onClick={enterReorder} style={headBtn}>⇅ Prioritize</button>
+      {!reorderMode && !laterMode && pendingFields.length > 0 && (
+        <div style={{ display: "flex", gap: 6, flexShrink: 0 }}>
+          {pendingFields.some(f => !getEntry(f.id).actualTimeStart) && (
+            <button onPointerDown={stopDrag} onClick={enterLater} style={headBtn}>⏸ Save for later</button>
+          )}
+          {pendingFields.length > 1 && (
+            <button onPointerDown={stopDrag} onClick={enterReorder} style={headBtn}>⇅ Prioritize</button>
+          )}
+        </div>
+      )}
+      {laterMode && (
+        <div style={{ display: "flex", gap: 6, flexShrink: 0 }}>
+          <button onPointerDown={stopDrag} onClick={exitLater} style={{ ...headBtn, color: t_.mut }}>Cancel</button>
+          <button onPointerDown={stopDrag} onClick={saveLater} disabled={!laterPick.length}
+            style={{ ...headBtn, border: "none", background: laterPick.length ? t_.amber : t_.fill, color: laterPick.length ? "#fff" : t_.mut }}>
+            ✓ Save {laterPick.length || ""} for later
+          </button>
+        </div>
       )}
       {reorderMode && (
         <div style={{ display: "flex", gap: 6, flexShrink: 0 }}>
@@ -494,18 +527,27 @@ export default function ApplicatorView({ tickets, fieldLibrary, onSaveFieldSched
           const { wind, now } = windFor(entry);
           const risk       = hz.length > 0 && hazardsAtRiskFor(hz, wind, mix).length > 0;
 
-          // In reorder mode the whole row is the tap target
+          // In reorder or save-for-later mode the whole row is the tap target. A field
+          // already started can't be saved for later.
+          const picked     = laterPick.includes(f.id);
+          const canPick    = !started;
+          const picking    = reorderMode || laterMode;
           const rowClick = reorderMode
             ? () => tapField(f.id)
+            : laterMode
+            ? () => { if (canPick) setLaterPick(p => p.includes(f.id) ? p.filter(id => id !== f.id) : [...p, f.id]); }
             : () => focusFromList(isFocused ? null : f.id);
 
           return (
             <div key={f.id}
               onClick={rowClick}
               style={{
-                borderBottom: `1px solid ${t_.divider}`, cursor: reorderMode ? "pointer" : "default",
+                borderBottom: `1px solid ${t_.divider}`, cursor: picking && (reorderMode || canPick) ? "pointer" : "default",
+                opacity: laterMode && !canPick ? 0.5 : 1,
                 background: reorderMode
                   ? (isTapped ? (t_.tintGreen) : (t_.card))
+                  : laterMode
+                  ? (picked ? t_.tintAmber : t_.card)
                   : (isFocused ? (t_.tintAmber) : (t_.card)),
                 transition: "background 0.1s",
               }}
@@ -518,16 +560,18 @@ export default function ApplicatorView({ tickets, fieldLibrary, onSaveFieldSched
                   fontWeight: 800, fontSize: 13,
                   background: reorderMode
                     ? (isTapped ? (t_.green) : (t_.fill))
+                    : laterMode
+                    ? (picked ? t_.amber : t_.fill)
                     : (isFocused ? (t_.amber) : (t_.green)),
-                  color: reorderMode
-                    ? (isTapped ? "#fff" : (t_.mut))
-                    : (isFocused ? "#fff" : "#fff"),
+                  color: picking
+                    ? ((reorderMode ? isTapped : picked) ? "#fff" : (t_.mut))
+                    : "#fff",
                 }}>
-                  {reorderMode ? (isTapped ? tapPos + 1 : "·") : listIdx + 1}
+                  {reorderMode ? (isTapped ? tapPos + 1 : "·") : laterMode ? (picked ? "✓" : "") : listIdx + 1}
                 </div>
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div style={{ fontWeight: 700, fontSize: 14, color: t_.ink, lineHeight: 1.25, display: "flex", alignItems: "center", gap: 6 }}>
-                    {risk && !reorderMode && (
+                    {risk && !picking && (
                       <span title="The wind blows toward a drift risk" aria-label="Wind is wrong for this field"
                         style={{ width: 18, height: 18, borderRadius: "50%", background: t_.red, color: "#fff", flexShrink: 0,
                           display: "inline-flex", alignItems: "center", justifyContent: "center", fontSize: 12.5, fontWeight: 900, lineHeight: 1 }}>!</span>
@@ -536,7 +580,7 @@ export default function ApplicatorView({ tickets, fieldLibrary, onSaveFieldSched
                   </div>
                   <div style={{ fontSize: 12, color: t_.mut }}>
                     {parseFloat(f.acres || 0).toFixed(2)} ac
-                    {started && !reorderMode && <span style={{ marginLeft: 6, color: t_.green, fontWeight: 600, whiteSpace: "nowrap" }}>{"\u25B6\uFE0E"} {fmtHHMM(entry.actualTimeStart)}</span>}
+                    {started && !picking && <span style={{ marginLeft: 6, color: t_.green, fontWeight: 600, whiteSpace: "nowrap" }}>{"\u25B6\uFE0E"} {fmtHHMM(entry.actualTimeStart)}</span>}
                   </div>
                   {hz.length > 0 && (
                     // Drift risks beside this field; red when the wind blows toward one.
@@ -544,35 +588,9 @@ export default function ApplicatorView({ tickets, fieldLibrary, onSaveFieldSched
                       ⚠ {hz.map(h => hazardLine(h, mix)).join(", ")} · {risk ? `${wind} wind${now ? " now" : ""} blows toward it` : `no ${avoidWinds(hz).join("/")} wind`}
                     </div>
                   )}
-                  {risk && !started && !reorderMode && (
-                    <button onClick={(e) => { e.stopPropagation(); setLater(f, true); }}
-                      style={{ marginTop: 6, padding: "8px 12px", minHeight: 36, borderRadius: 10, border: `1.5px solid ${t_.red}`, background: t_.card,
-                        color: t_.red, fontWeight: 800, fontSize: 12.5, cursor: "pointer", fontFamily: "inherit" }}>
-                      ⏸ Save for later
-                    </button>
-                  )}
                 </div>
-                {!reorderMode && (f.centroid_lat && f.centroid_lng ? (
-                  <a
-                    href={`https://www.google.com/maps/dir/?api=1&destination=${f.centroid_lat},${f.centroid_lng}&travelmode=driving`}
-                    target="_blank" rel="noopener noreferrer"
-                    onClick={(e) => e.stopPropagation()}
-                    title={`Directions to ${f.name}`}
-                    aria-label={`Directions to ${f.name}`}
-                    style={{ width: 76, height: 44, flexShrink: 0, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 1,
-                      borderRadius: 11, border: `1.5px solid ${t_.green}`, background: t_.card, color: t_.onGreen, boxSizing: "border-box",
-                      fontFamily: "inherit", fontWeight: 700, fontSize: 11, textDecoration: "none" }}>
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                      <path d="M5 20v-7a4 4 0 0 1 4-4h11" />
-                      <path d="M15 4l5 5-5 5" />
-                    </svg>
-                    Directions
-                  </a>
-                ) : (
-                  <div style={{ width: 76, flexShrink: 0 }} />
-                ))}
-                {/* Start/Stop — hidden in reorder mode */}
-                {!reorderMode && (
+                {/* Start/Stop — hidden while picking */}
+                {!picking && (
                   <button onClick={(e) => { e.stopPropagation(); started ? handleStop(f) : handleStart(f); }}
                     style={{ width: 76, height: 44, flexShrink: 0, borderRadius: 11, border: "none", cursor: "pointer", fontFamily: "inherit",
                       background: started ? "#c0392b" : (t_.green), color: "#fff", fontWeight: 700, fontSize: 13, whiteSpace: "nowrap" }}>
@@ -602,10 +620,10 @@ export default function ApplicatorView({ tickets, fieldLibrary, onSaveFieldSched
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div style={{ fontWeight: 700, fontSize: 13.5, color: t_.ink }}>{f.name}</div>
                   <div style={{ fontSize: 11.5, fontWeight: 700, color: risk ? t_.red : t_.onGreen }}>
-                    {parseFloat(f.acres || 0).toFixed(2)} ac · {ok.length ? `needs ${windList(ok)} wind` : "no wind works with this mix"}{wind ? (risk ? ` · ${wind} now` : ` · ${wind} now is OK`) : ""}
+                    {parseFloat(f.acres || 0).toFixed(2)} ac · {!hz.length ? "no drift risks" : ok.length ? `needs ${windList(ok)} wind` : "no wind works with this mix"}{wind && hz.length ? (risk ? ` · ${wind} now` : ` · ${wind} now is OK`) : ""}
                   </div>
                 </div>
-                <button onClick={() => setLater(f, false)}
+                <button onClick={() => setLater([f.id], false)}
                   style={{ padding: "9px 12px", minHeight: 40, borderRadius: 10, border: "none", background: risk ? t_.fill : t_.green,
                     color: risk ? t_.ink2 : "#fff", fontWeight: 800, fontSize: 12.5, cursor: "pointer", fontFamily: "inherit", whiteSpace: "nowrap" }}>
                   ↩ Back to list
@@ -743,9 +761,9 @@ export default function ApplicatorView({ tickets, fieldLibrary, onSaveFieldSched
             <div style={{ width: 44, height: 5, borderRadius: 999, background: t_.mut, opacity: 0.55, margin: "0 auto 10px" }} />
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
               {/* The app bar carries only the ticket, so the acres left sit here */}
-              <div style={{ fontSize: 11.5, fontWeight: 800, letterSpacing: "0.06em", minWidth: 0, color: reorderMode ? t_.amber : t_.mut }}>
+              <div style={{ fontSize: 11.5, fontWeight: 800, letterSpacing: "0.06em", minWidth: 0, color: reorderMode || laterMode ? t_.amber : t_.mut }}>
                 {fieldsTitle}
-                {!reorderMode && pendingFields.length > 0 && (
+                {!reorderMode && !laterMode && pendingFields.length > 0 && (
                   <span style={{ fontFamily: "'Space Grotesk',monospace" }}> · {remainingAc} AC</span>
                 )}
               </div>
@@ -795,7 +813,7 @@ export default function ApplicatorView({ tickets, fieldLibrary, onSaveFieldSched
         </div>
         <div>
           <div style={{ margin: boxMargin, ...boxStyle }}>
-            <div style={{ ...boxHeadStyle, background: reorderMode ? t_.tintAmber : boxHeadStyle.background, color: reorderMode ? t_.amber : boxHeadStyle.color,
+            <div style={{ ...boxHeadStyle, background: reorderMode || laterMode ? t_.tintAmber : boxHeadStyle.background, color: reorderMode || laterMode ? t_.amber : boxHeadStyle.color,
               display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
               <span>{fieldsTitle}</span>
               {fieldsControls}
