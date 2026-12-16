@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { EMPTY_FIELD_FILTERS, SEASONS, WINDOWS, PLANNED, NOT_SPRAYED, countFieldFilters, ticketProducts } from "./fieldFilters";
+import { EMPTY_FIELD_FILTERS, SEASONS, WINDOWS, PLANNED, NOT_SPRAYED, countFieldFilters, isResidual } from "./fieldFilters";
 
 // One Filter button for the ticket field picker; the panel it opens holds every filter.
 
@@ -9,9 +9,16 @@ export default function FieldFilter({ value, onChange, fields, tickets, matchCou
 
   const crops = [...new Set(fields.map(f => f.crop).filter(Boolean))].sort();
   // Products from ticket history, most used first
+  // Residual (pre-emerge) herbicides first, then most used
   const useCount = {};
-  tickets.forEach(t => ticketProducts(t).forEach(p => { useCount[p] = (useCount[p] || 0) + 1; }));
-  const products = Object.keys(useCount).sort((a, b) => useCount[b] - useCount[a] || a.localeCompare(b));
+  const residual = {};
+  tickets.forEach(t => (t.chemicals || []).forEach(c => {
+    if (!c.name) return;
+    useCount[c.name] = (useCount[c.name] || 0) + 1;
+    if (isResidual(c)) residual[c.name] = true;
+  }));
+  const products = Object.keys(useCount).sort((a, b) =>
+    (!!residual[b] - !!residual[a]) || useCount[b] - useCount[a] || a.localeCompare(b));
   const [allProducts, setAllProducts] = useState(false);
   const shownProducts = allProducts ? products : products.slice(0, 12);
 
@@ -85,14 +92,15 @@ export default function FieldFilter({ value, onChange, fields, tickets, matchCou
           </>)}
           {group("Planned", PLANNED.map(p => chip(value.planned === p.key, p.label, () => onChange({ ...value, planned: value.planned === p.key ? "" : p.key }), p.key)))}
           {products.length > 0 && group("Sprayed with", <>
-            {shownProducts.map(p => chip(value.products.includes(p), p, () => toggle("products", p)))}
+            {chip(value.residual, "Any residual / pre-emerge", () => onChange({ ...value, residual: !value.residual }), "__residual")}
+            {shownProducts.map(p => chip(value.products.includes(p), residual[p] ? <>{p}<span style={{ fontWeight: 500, opacity: 0.7 }}> · residual</span></> : p, () => toggle("products", p), p))}
             {products.length > 12 && (
               <button type="button" onClick={() => setAllProducts(a => !a)}
                 style={{ background: "none", border: "none", color: theme.onGreen, fontSize: 12.5, fontWeight: 700, cursor: "pointer", fontFamily: "inherit", padding: "6px 4px" }}
               >{allProducts ? "Fewer" : `All ${products.length}…`}</button>
             )}
           </>)}
-          {value.products.length > 0 && group("Sprayed when", WINDOWS.map(w => chip(value.productWindow === w.key, w.label, () => onChange({ ...value, productWindow: w.key }), w.key)))}
+          {(value.products.length > 0 || value.residual) && group("Sprayed when", WINDOWS.map(w => chip(value.productWindow === w.key, w.label, () => onChange({ ...value, productWindow: w.key }), w.key)))}
 
           <div style={{ display: "flex", gap: 8, marginTop: 4 }}>
             {active > 0 && (
