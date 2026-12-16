@@ -79,7 +79,6 @@ export function SetupWizard({
   const [cropInput, setCropInput] = useState("");
 
   const [equipName, setEquipName] = useState("");
-  const [equipAph,  setEquipAph]  = useState("75");
   const [licName,   setLicName]   = useState("");
   const [licNumber, setLicNumber] = useState("");
 
@@ -127,7 +126,7 @@ export function SetupWizard({
       unitSystem: units,
       crops,
       equipment: equipName.trim()
-        ? { name: equipName.trim(), acresPerHour: parseFloat(equipAph) || 75 }
+        ? { name: equipName.trim() }
         : null,
       licensed: licName.trim()
         ? { name: licName.trim(), license: licNumber.trim() }
@@ -334,12 +333,6 @@ export function SetupWizard({
               <label style={label(theme)} htmlFor="wiz-eq">Name</label>
               <input id="wiz-eq" value={equipName} onChange={e => setEquipName(e.target.value)}
                 placeholder="e.g. John Deere 4440" style={field(theme)} />
-              <div style={{ marginTop: 12 }}>
-                <label style={label(theme)} htmlFor="wiz-aph">Acres covered per hour</label>
-                <input id="wiz-aph" type="number" min="1" value={equipAph}
-                  onChange={e => setEquipAph(e.target.value)} style={field(theme)} />
-                <div style={hint(theme)}>Used to lay out start and finish times for each field on a ticket.</div>
-              </div>
             </div>
 
             <div style={cardT}>
