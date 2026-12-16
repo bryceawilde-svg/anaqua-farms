@@ -4,7 +4,7 @@ import ApplicatorMapView from "./ApplicatorMapView";
 import TargetZoneBadge, { isTargetZone } from "./TargetZoneBadge";
 import { AttachmentStrip } from "./Attachments";
 import { attachmentList } from "./utils/attachments";
-import { avoidWinds, goodWinds, hazardsAtRiskFor, hazardLine, windList } from "./utils/drift";
+import { goodWinds, hazardsAtRiskFor, hazardLine, windList } from "./utils/drift";
 
 function fmtDate(d) {
   if (!d) return "";
@@ -585,7 +585,7 @@ export default function ApplicatorView({ tickets, fieldLibrary, onSaveFieldSched
                   {hz.length > 0 && (
                     // Drift risks beside this field; red when the wind blows toward one.
                     <div style={{ fontSize: 11.5, fontWeight: 700, color: risk ? t_.red : t_.amber, marginTop: 2 }}>
-                      ⚠ {hz.map(h => hazardLine(h, mix)).join(", ")} · {risk ? `${wind} wind${now ? " now" : ""} blows toward it` : `no ${avoidWinds(hz).join("/")} wind`}
+                      ⚠ {hz.map(h => hazardLine(h, mix)).join(", ")} · {risk ? `${wind} wind${now ? " now" : ""} blows toward it` : "watch the wind"}
                     </div>
                   )}
                 </div>
