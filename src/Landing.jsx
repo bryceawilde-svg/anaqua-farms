@@ -2,7 +2,6 @@
 // Returning users skip it (see the "boomlog:returning" flag in the app).
 // Every claim here describes something the app does today — keep it that way.
 
-import { TRIAL_DAYS } from "./utils/trial";
 
 const FEATURES = [
   ["🧮", "Tickets that do the math",
@@ -71,7 +70,7 @@ export default function Landing({ theme, isMobile, onStart }) {
               <button onClick={() => onStart("login")} style={ghostBtn}>I have an account</button>
             </div>
             <div style={{ fontSize: 13, color: theme.sideMut, marginTop: 14 }}>
-              Free to use · every Pro feature free for your first {TRIAL_DAYS} days · no credit card
+              Free to use · no credit card
             </div>
           </div>
           <TicketPreview theme={theme} isMobile={isMobile} />
@@ -115,12 +114,12 @@ export default function Landing({ theme, isMobile, onStart }) {
         <div style={{ display: "grid", gridTemplateColumns: isMobile ? "1fr" : "1fr 1fr", gap: 16, marginTop: 26, maxWidth: 860 }}>
           <PlanCard theme={theme} name="Basic" price="Free"
             points={["Unlimited tickets, fields and chemicals", "The cab app, offline", "Application records and TDA reports", "REI gate posting", "Your whole crew"]} />
-          <PlanCard theme={theme} name="Pro" price={`Free for ${TRIAL_DAYS} days`} highlight
-            note="Then contact us to keep Pro on. If you don't, the farm drops back to Basic and keeps every record."
+          <PlanCard theme={theme} name="Pro" price="Contact us" highlight
+            note="AI tools for the office. Contact us to turn Pro on for your farm."
             points={["Everything in Basic", "Scan a product label into the chemical library", "Tank-mix compatibility and crop-safety checks", "Adjuvant suggestions", "Ask questions about your tickets and fields"]} />
         </div>
         <div style={{ marginTop: 28 }}>
-          <button onClick={() => onStart("signup")} style={primaryBtn}>Start your free trial</button>
+          <button onClick={() => onStart("signup")} style={primaryBtn}>Start free</button>
         </div>
         <p style={{ fontSize: 12.5, color: theme.mut, lineHeight: 1.6, marginTop: 22, maxWidth: 720 }}>
           EPA numbers, REIs and active ingredients come off your product labels. BoomLog never guesses or pre-fills them.
