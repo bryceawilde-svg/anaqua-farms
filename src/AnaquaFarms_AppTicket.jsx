@@ -2162,6 +2162,10 @@ export default function App() {
   const [libFieldSearch,  setLibFieldSearch]  = useState("");
   const [seasonsOpen,     setSeasonsOpen]     = useState(false);
   const [acctOpen,        setAcctOpen]        = useState({});
+  // New ticket on phones: the time/weather grid and Notes & photos fold to one
+  // line each, since both are usually already right or left empty.
+  const [whenOpen,        setWhenOpen]        = useState(false);
+  const [notesOpen,       setNotesOpen]       = useState(false);
   // Long libraries render a page at a time; a phone drawing 400 field cards at
   // once is slow to open and a long way to scroll.
   const LIB_PAGE = 50;
@@ -2260,6 +2264,9 @@ export default function App() {
   useEffect(() => {
     if (isMobile) window.scrollTo(0, 0);
   }, [view, libTab]);
+
+  // Each ticket opened on a phone starts with time/weather and notes folded.
+  useEffect(() => { setWhenOpen(false); setNotesOpen(false); }, [view, editingId]);
 
   const showToast = (message, type = "error") => {
     setToast({ message, type });
@@ -4542,7 +4549,8 @@ export default function App() {
             <div>
             <div style={{...cardT, padding: isMobile ? "10px 10px" : "18px 20px"}}>
               <div style={sectionTitleT}>Application Info</div>
-              {/* Weather fetch button */}
+              {/* Weather fetch button (phones: in the summary row below) */}
+              {!isMobile && (
               <div style={{ display:"flex", alignItems:"center", gap:8, marginBottom: isMobile ? 8 : 12, flexWrap:"wrap" }}>
                 <button onClick={fetchWeather} disabled={wxLoading} style={{
                   background: theme.tintBlue, color: theme.blue, border:"none", borderRadius:10,
@@ -4563,6 +4571,7 @@ export default function App() {
                   </span>
                 )}
               </div>
+              )}
               {(() => {
                 const ci = isMobile ? { ...inp, fontSize:16, padding:"8px 10px", minHeight:42 } : { ...inp, minHeight:40 };
                 const cs = isMobile ? { ...sel, fontSize:16, padding:"8px 10px", minHeight:42 } : { ...sel, minHeight:40 };
@@ -4570,9 +4579,43 @@ export default function App() {
                 const endTime = form.timeStart && form.selectedFields.length
                   ? fmtTime(buildFieldSchedule(form.selectedFields, form.timeStart, acresPerHour).slice(-1)[0]?.timeEnd)
                   : "—";
+                const today = new Date().toISOString().slice(0,10);
+                const dayLabel = form.date === today ? "Today"
+                  : form.date ? new Date(form.date + "T12:00").toLocaleDateString(undefined, { month:"short", day:"numeric" }) : "No date";
                 return (<>
+              {isMobile && (
+                <div style={{ display:"flex", gap:8, alignItems:"stretch", marginBottom:8 }}>
+                  <button onClick={fetchWeather} disabled={wxLoading} aria-label="Get current weather" style={{
+                    background: theme.tintBlue, color: theme.blue, border:"none", borderRadius:12, padding:"0 13px",
+                    cursor: wxLoading ? "default" : "pointer", opacity: wxLoading ? 0.7 : 1, fontSize:13, fontWeight:700,
+                    fontFamily:"inherit", display:"flex", flexDirection:"column", alignItems:"center", justifyContent:"center", gap:2, flexShrink:0 }}>
+                    <span style={{ fontSize:16, lineHeight:1 }}>{wxLoading ? "⏳" : "📍"}</span>
+                    <span style={{ fontSize:11 }}>{wxLoading ? "Getting…" : "Weather"}</span>
+                  </button>
+                  <button onClick={() => setWhenOpen(o => !o)} aria-expanded={whenOpen} style={{
+                    flex:1, minWidth:0, display:"flex", alignItems:"center", justifyContent:"space-between", gap:8,
+                    background: theme.fill, border:"none", borderRadius:12, padding:"10px 12px", cursor:"pointer",
+                    fontFamily:"inherit", textAlign:"left" }}>
+                    <span style={{ minWidth:0 }}>
+                      <span style={{ display:"block", fontSize:14, fontWeight:700, color: theme.ink }}>
+                        {dayLabel} · {form.timeStart ? fmtTime(form.timeStart) : "no start"}{endTime !== "—" ? ` → ${endTime}` : ""}
+                      </span>
+                      <span style={{ display:"block", fontSize:12.5, marginTop:2, fontWeight:600,
+                        color: form.windSpeed && form.airTemp ? theme.mut : theme.amber }}>
+                        {form.windSpeed ? `${fmtWindSpeed(form.windSpeed, isMetric)} ${form.windDir || ""}` : "Wind not set"}
+                        {" · "}{form.airTemp ? fmtTemp(form.airTemp, isMetric) : "temp not set"}
+                      </span>
+                    </span>
+                    <span aria-hidden="true" style={{ color: theme.mut, fontSize:13, fontWeight:700, flexShrink:0 }}>{whenOpen ? "Done" : "Edit"}</span>
+                  </button>
+                </div>
+              )}
+              {isMobile && wxError && (
+                <div style={{ fontSize:12, color: theme.red, fontWeight:600, marginBottom:8 }}>⚠ {wxError}</div>
+              )}
               {/* Mobile: two columns at 16px (iOS zooms the page on inputs under 16px).
                   `order` pairs Wind with Wind Dir and moves the read-only Est. End last. */}
+              {(!isMobile || whenOpen) && (
               <div style={{ display:"grid", gridTemplateColumns: isMobile ? "1fr 1fr" : "repeat(3, minmax(0,1fr))", gap: isMobile ? 8 : 12, marginBottom: isMobile ? 8 : 12 }}>
                 <div style={isMobile ? { order:1, minWidth:0 } : undefined}>
                   <label style={cl}>Date</label>
@@ -4607,6 +4650,7 @@ export default function App() {
                   <input type="number" value={form.airTemp} onChange={e => set("airTemp",e.target.value)} style={ci} placeholder="85" min="0"/>
                 </div>
               </div>
+              )}
               {/* Equipment / Applicator — mobile: equipment full width, the two applicators below */}
               <div style={{ display:"grid", gridTemplateColumns: isMobile ? "1fr 1fr" : "repeat(3, minmax(0,1fr))", gap: isMobile ? 8 : 12, marginBottom: isMobile ? 14 : 4 }}>
                 <div style={isMobile ? { gridColumn:"1 / -1" } : undefined}>
@@ -5079,7 +5123,18 @@ export default function App() {
               )}
             </div>
 
-            {/* Notes — its own card */}
+            {/* Notes — its own card; on phones one row until opened or filled */}
+            {isMobile && !notesOpen && !(form.notes || "").trim() && !(form.attachments || []).length ? (
+              <button onClick={() => setNotesOpen(true)} style={{
+                ...cardT, width:"100%", display:"flex", alignItems:"center", justifyContent:"space-between", gap:10,
+                padding:"14px 14px", cursor:"pointer", fontFamily:"inherit", textAlign:"left" }}>
+                <span>
+                  <span style={{ display:"block", fontSize:14, fontWeight:800, color: theme.ink }}>Notes & photos</span>
+                  <span style={{ display:"block", fontSize:12.5, color: theme.mut, marginTop:2 }}>Optional — tap to add</span>
+                </span>
+                <span aria-hidden="true" style={{ color: theme.green, fontSize:22, fontWeight:700, lineHeight:1 }}>+</span>
+              </button>
+            ) : (
             <div style={{...cardT, padding: isMobile ? "10px 10px" : "18px 20px"}}>
               <div>
                 <label style={{ fontSize: isMobile ? 14 : 15, fontWeight:800, color:theme.ink, display:"block", marginBottom: isMobile ? 11 : 12 }}>Notes</label>
@@ -5094,6 +5149,7 @@ export default function App() {
                   hint="Field photos, drone maps or a prescription PDF — the applicator sees them in the cab." />
               </div>
             </div>
+            )}
 
             </div>
             <div>
