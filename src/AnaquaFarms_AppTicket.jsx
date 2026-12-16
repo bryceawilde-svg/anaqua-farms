@@ -3,6 +3,8 @@ import { supabase, SUPABASE_URL } from "./supabaseClient";
 import { fmtAcres, fmtAcresShort, fmtTankVol, fmtGpa, fmtTemp, fmtWindSpeed, areaLabel, tankLabel, sprayRateLabel, windSpeedLabel, tempLabel, AC_TO_HA, GAL_TO_L, LB_TO_KG } from "./utils/units";
 import { parseCSV, csvCell } from "./utils/csv";
 import FieldMapPicker from "./FieldMapPicker";
+import FieldFilter from "./FieldFilter";
+import { EMPTY_FIELD_FILTERS, makeFieldFilter, countFieldFilters } from "./fieldFilters";
 import BoundaryAssignMap from "./BoundaryAssignMap";
 import ApplicatorView from "./ApplicatorView";
 import FieldHistoryMap from "./FieldHistoryMap";
@@ -2075,8 +2077,9 @@ export default function App() {
   const [fieldSearch,     setFieldSearch]     = useState("");
   const [fieldCropFilter, setFieldCropFilter] = useState("");
   const [showDrop,    setShowDrop]    = useState(false);
-  // Crop chip above the field picker: narrows the list and map to one library crop.
-  const [pickCrop,    setPickCrop]    = useState("");
+  // Filter button above the field picker: narrows the list and map by crop, season,
+  // product sprayed and whether a field is already on an open ticket.
+  const [fieldFilters, setFieldFilters] = useState(EMPTY_FIELD_FILTERS);
   const [fieldMapView, setFieldMapView] = useState(false);
   const [chemSearch,  setChemSearch]  = useState({});   // keyed by chemRow.id
   const [showChemDrop,setShowChemDrop]= useState({});   // keyed by chemRow.id
@@ -3706,14 +3709,21 @@ export default function App() {
   // The search also matches the library crop, so typing "cotton" lists last season's
   // cotton fields without changing the ticket's own crop.
   const fieldQuery = fieldSearch.trim().toLowerCase();
-  const filteredFields = fieldLibrary.filter(f =>
+  const fieldFilterOn  = countFieldFilters(fieldFilters) > 0;
+  const passesFilter   = makeFieldFilter(fieldFilters, { tickets, cropSeasons });
+  const filterMatches  = fieldFilterOn ? fieldLibrary.filter(passesFilter) : fieldLibrary;
+  const filterMatchIds = fieldFilterOn ? new Set(filterMatches.map(f => f.id)) : null;
+  const filterLeft     = filterMatches.filter(f => !form.selectedFields.find(s => s.id === f.id)).length;
+  const filteredFields = filterMatches.filter(f =>
     (f.name.toLowerCase().includes(fieldQuery) || (f.crop || "").toLowerCase().includes(fieldQuery)) &&
-    (!pickCrop || f.crop === pickCrop) &&
     !form.selectedFields.find(s => s.id === f.id)
   ).sort((a, b) => fieldMatchesSite(b, form.crop) - fieldMatchesSite(a, form.crop));
-  // When a chip is on or the search names a crop, offer to add all of its fields at once.
-  const searchedCrop = pickCrop || fieldCropFromSearch(fieldSearch);
-  const searchedCropFields = searchedCrop ? filteredFields.filter(f => f.crop === searchedCrop) : [];
+  // With a filter on, or a search naming a crop, offer to add every listed field at once.
+  const searchedCrop = fieldCropFromSearch(fieldSearch);
+  const addAllFields = fieldFilterOn
+    ? filteredFields
+    : searchedCrop ? filteredFields.filter(f => f.crop === searchedCrop) : [];
+  const addAllLabel  = fieldFilterOn ? "filtered" : searchedCrop;
   const addFields = (fields) => {
     if (!fields.length) return;
     setForm(f => ({
@@ -4630,26 +4640,16 @@ export default function App() {
                   </div>
                 </div>
 
-                {libraryCrops.length > 0 && (
-                  <div style={{ display:"flex", gap:6, overflowX:"auto", paddingBottom:2, marginBottom:8, WebkitOverflowScrolling:"touch",
-                    position:"relative", zIndex: showDrop ? 100 : "auto" }}>
-                    {["", ...libraryCrops].map(c => {
-                      const on = pickCrop === c;
-                      const left = fieldLibrary.filter(f => (!c || f.crop === c) && !form.selectedFields.find(s => s.id === f.id)).length;
-                      return (
-                        <button key={c || "__all"} type="button"
-                          onClick={() => { setPickCrop(on && c ? "" : c); setFieldSearch(""); if (!fieldMapView) setShowDrop(true); }}
-                          style={{ flex:"0 0 auto", padding: isMobile ? "8px 12px" : "6px 12px", borderRadius:999, border:"1.5px solid", fontSize:12.5, fontWeight:700, cursor:"pointer", fontFamily:"inherit", whiteSpace:"nowrap",
-                            ...pillBtn(on) }}
-                        >
-                          {c || "All"}
-                          {c && isOffSeason(c) && <span style={{ fontWeight:500, opacity:0.75 }}> · {SEASON_LABEL[cropSeasons[c]] || "off"}</span>}
-                          <span style={{ fontWeight:500, opacity:0.7, marginLeft:5 }}>{left}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
+                <FieldFilter
+                  value={fieldFilters}
+                  onChange={setFieldFilters}
+                  fields={fieldLibrary}
+                  tickets={tickets.filter(t => t.id !== editingId)}
+                  matchCount={filterLeft}
+                  onShow={() => { if (!fieldMapView) setShowDrop(true); }}
+                  theme={theme}
+                  isMobile={isMobile}
+                />
 
                 {form.selectedFields.length > 0 && (
                   <div style={{ fontSize:12.5, color: theme.mut, marginBottom:8 }}>
@@ -4707,7 +4707,8 @@ export default function App() {
                       selectedFields={form.selectedFields}
                       onAdd={addField}
                       onRemove={removeField}
-                      cropFilter={pickCrop || (form.crop.includes(",") ? "" : form.crop)}
+                      cropFilter={form.crop.includes(",") ? "" : form.crop}
+                      filterIds={filterMatchIds}
                       offSeasonCrops={offSeasonCrops}
                     />
                     {form.selectedFields.length > 0 && (
@@ -4742,7 +4743,7 @@ export default function App() {
                         value={fieldSearch}
                         onChange={e => { setFieldSearch(e.target.value); setShowDrop(true); }}
                         onFocus={() => setShowDrop(true)}
-                        placeholder={pickCrop ? `Search ${pickCrop} fields…` : form.selectedFields.length ? "Add more fields…" : "Search or select fields…"}
+                        placeholder={fieldFilterOn ? "Search filtered fields…" : form.selectedFields.length ? "Add more fields…" : "Search or select fields…"}
                         style={{ border:"none", background:"transparent", outline:"none", fontSize: isMobile ? 16 : 14, flex:1, minWidth:140, WebkitAppearance:"none", color: theme.ink, fontFamily:"inherit" }}
                       />
                     </div>
@@ -4754,14 +4755,14 @@ export default function App() {
                         background: theme.card, border:`1px solid ${theme.line}`, borderRadius:12,
                         boxShadow:"0 10px 28px -8px rgba(0,0,0,0.25)", maxHeight: isMobile ? 260 : 300, overflowY:"auto", marginTop:4
                       }}>
-                        {searchedCropFields.length > 1 && (
-                          <div onClick={() => { addFields(searchedCropFields); setShowDrop(false); }}
+                        {addAllFields.length > 1 && (
+                          <div onClick={() => { addFields(addAllFields); setShowDrop(false); }}
                             style={{ padding: isMobile ? "12px 13px" : "9px 13px", cursor:"pointer", fontSize: isMobile ? 14 : 13.5, fontWeight:700, color: theme.onGreen, background: theme.tintGreen, borderBottom:`1px solid ${theme.divider}` }}
-                          >+ Add all {searchedCropFields.length} {searchedCrop} fields</div>
+                          >+ Add all {addAllFields.length} {addAllLabel} fields</div>
                         )}
                         {filteredFields.length === 0 ? (
                           <div style={{ padding:"10px 12px", fontSize:13, color: theme.mut }}>
-                            {fieldSearch ? "No matching fields" : "All fields selected or library empty"}
+                            {fieldSearch || fieldFilterOn ? "No matching fields" : "All fields selected or library empty"}
                           </div>
                         ) : filteredFields.map(f => (
                           <div key={f.id} onClick={() => addField(f)}

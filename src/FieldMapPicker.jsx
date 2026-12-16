@@ -47,8 +47,9 @@ function fitVisible(map, entries) {
   map.fitBounds(merged, { padding: [20, 20] });
 }
 
-export default function FieldMapPicker({ fields, selectedFields, onAdd, onRemove, cropFilter, offSeasonCrops = [] }) {
+export default function FieldMapPicker({ fields, selectedFields, onAdd, onRemove, cropFilter, offSeasonCrops = [], filterIds = null }) {
   const offKey = offSeasonCrops.join("|");
+  const filterKey = filterIds ? [...filterIds].sort().join(",") : "";
   const containerRef = useRef(null);
   const mapRef       = useRef(null);
   // id (number) → { layer, field }
@@ -130,14 +131,29 @@ export default function FieldMapPicker({ fields, selectedFields, onAdd, onRemove
   // Update styles when selection or crop filter changes
   useEffect(() => {
     const selectedIds = new Set(selectedFields.map(f => f.id));
+    const map = mapRef.current;
     Object.entries(layersRef.current).forEach(([id, { layer, field }]) => {
-      layer.setStyle(styleFor(field, cropFilter, selectedIds.has(Number(id)), offSeasonCrops));
+      if (map?.hasLayer(layer)) layer.setStyle(styleFor(field, cropFilter, selectedIds.has(Number(id)), offSeasonCrops));
     });
     // Highlighted crop draws above magenta fields so its borders stay visible
     Object.values(layersRef.current).forEach(({ layer, field }) => {
-      if (matchesCrop(field, cropFilter, offSeasonCrops)) layer.bringToFront();
+      if (map?.hasLayer(layer) && matchesCrop(field, cropFilter, offSeasonCrops)) layer.bringToFront();
     });
   }, [selectedFields, cropFilter, offKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // A filter hides the fields it leaves out (selected ones stay) and zooms to the rest.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    const selectedIds = new Set(selectedFields.map(f => f.id));
+    const shown = [];
+    Object.values(layersRef.current).forEach(entry => {
+      const keep = !filterIds || filterIds.has(entry.field.id) || selectedIds.has(entry.field.id);
+      if (keep) { if (!map.hasLayer(entry.layer)) entry.layer.addTo(map); shown.push(entry); }
+      else if (map.hasLayer(entry.layer)) entry.layer.remove();
+    });
+    if (filterIds && shown.length) fitVisible(map, shown);
+  }, [filterKey, fields]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const noGeoCount = fields.filter(f => !f.boundary_geojson).length;
   const legend = cropFilter && isFallow(cropFilter)
