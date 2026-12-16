@@ -6,6 +6,7 @@ import FieldMapPicker from "./FieldMapPicker";
 import FieldFilter from "./FieldFilter";
 import { AttachmentPicker, AttachmentStrip } from "./Attachments";
 import { attachmentList } from "./utils/attachments";
+import { avoidWinds, hazardsAtRisk, hazardLabel } from "./utils/drift";
 import { EMPTY_FIELD_FILTERS, makeFieldFilter, countFieldFilters, lastSprayedByField, sprayedDaysAgo, lastProductByField, daysAgo } from "./fieldFilters";
 import BoundaryAssignMap from "./BoundaryAssignMap";
 import ApplicatorView from "./ApplicatorView";
@@ -2603,6 +2604,9 @@ export default function App() {
       setNonLicensed(nla.data || []);
       setTickets((t.data || []).map(normalizeTicket));
       setDbLoading(false);
+      // Loaded on its own so a problem here never holds up the rest of the app.
+      const dh = await supabase.from("drift_hazards").select("*");
+      if (!dh.error) setDriftHazards(dh.data || []);
     }
     loadAll();
 
@@ -3569,6 +3573,7 @@ export default function App() {
   // The + button's page has a Ticket / Scouting switch at the top; it starts on Ticket each time.
   const [newMode,         setNewMode]         = useState("ticket");
   const [attachBusy,      setAttachBusy]      = useState(false);  // a ticket photo is uploading
+  const [driftHazards,    setDriftHazards]    = useState([]);     // houses / crops / water beside fields
   useEffect(() => { if (view !== "form") setNewMode("ticket"); }, [view]);
   const scoutMode = view === "form" && !editingId && newMode === "scout";
 
@@ -4363,7 +4368,8 @@ export default function App() {
         {view === "scouting" && !isViewer && (
           <ScoutingView fields={fieldLibrary} pests={pestLibrary} tickets={tickets} orgId={currentOrg?.id} userId={session.user.id}
             canEdit={userRole !== "viewer"} theme={theme} isMobile={isMobile} styles={{ cardT, inp, sel, labelT, softBtnT, addBtnT }}
-            showToast={showToast} onMakeTicket={makeTicketFromScouting} onOpenTicket={openTicketById} />
+            showToast={showToast} onMakeTicket={makeTicketFromScouting} onOpenTicket={openTicketById}
+            hazards={driftHazards} onHazardsChange={setDriftHazards} />
         )}
 
         {/* ══ APPLICATOR VIEW ══════════════════════════════════════════════════════ */}
@@ -4381,6 +4387,7 @@ export default function App() {
             farmLng={currentOrg?.farm_lng}
             onRefresh={refreshTeamTickets}
             onToggleQueue={(id, val) => toggleTeamView(id, !val)}
+            driftHazards={driftHazards}
             onPrintTicket={(tk) => printTicket(
               tk,
               chemicals,
@@ -4417,7 +4424,8 @@ export default function App() {
         )}
         {scoutMode && (
           <ScoutingForm inline fields={fieldLibrary} pests={pestLibrary} orgId={currentOrg?.id} theme={theme} isMobile={isMobile}
-            styles={{ cardT, inp, sel, labelT, softBtnT, addBtnT }} showToast={showToast} onClose={cancelForm} />
+            styles={{ cardT, inp, sel, labelT, softBtnT, addBtnT }} showToast={showToast} onClose={cancelForm}
+            hazards={driftHazards} onHazardsChange={setDriftHazards} />
         )}
 
         {/* ══ NEW TICKET ══════════════════════════════════════════════════════════ */}
@@ -4739,6 +4747,31 @@ export default function App() {
                     Crop / site: <span style={{ fontWeight:700, color: form.crop ? theme.onGreen : theme.amber }}>{form.crop || "not set — give these fields a crop in Library"}</span>
                   </div>
                 )}
+
+                {/* Drift risks beside the chosen fields, flagged when the ticket's wind blows toward one */}
+                {(() => {
+                  const rows = form.selectedFields
+                    .map(sf => ({ f: sf, hz: driftHazards.filter(h => h.field_id === sf.id) }))
+                    .filter(r => r.hz.length);
+                  if (!rows.length) return null;
+                  const anyRisk = rows.some(r => hazardsAtRisk(r.hz, form.windDir).length);
+                  return (
+                    <div style={{ background: anyRisk ? theme.tintRed || theme.tintAmber : theme.tintAmber, border:`1px solid ${anyRisk ? theme.red : theme.amber}`,
+                      borderRadius:11, padding:"9px 11px", marginBottom:10, fontSize:12.5, color: theme.ink }}>
+                      <div style={{ fontWeight:800, color: anyRisk ? theme.red : theme.amber, marginBottom:4 }}>
+                        {anyRisk ? `⚠ ${form.windDir} wind blows toward a drift risk` : "Drift risks next to these fields"}
+                      </div>
+                      {rows.map(({ f, hz }) => {
+                        const risk = hazardsAtRisk(hz, form.windDir);
+                        return (
+                          <div key={f.id} style={{ marginTop:2, color: risk.length ? theme.red : theme.ink2, fontWeight: risk.length ? 700 : 500 }}>
+                            {f.name}: {hz.map(hazardLabel).join(", ")} · no {avoidWinds(hz).join("/")} wind
+                          </div>
+                        );
+                      })}
+                    </div>
+                  );
+                })()}
 
                 {/* In list mode, chips go above the input; in map mode they go below the map so the map doesn't jump */}
                 {!fieldMapView && form.selectedFields.length > 0 && !fieldReorderMode && (

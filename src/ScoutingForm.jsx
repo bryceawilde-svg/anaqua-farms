@@ -2,14 +2,18 @@ import { useState } from "react";
 import { supabase } from "./supabaseClient";
 import { PRESSURES } from "./utils/scouting";
 import { AttachmentPicker } from "./Attachments";
+import { HAZARD_KINDS, avoidWinds, hazardLabel } from "./utils/drift";
 
 
-// "Log scouting": field, pest (from the pest library), pressure, note.
+// "Log scouting": field, pest (from the pest library), pressure, note, photos, and
+// optionally a drift risk beside the field (which side, what it is). A drift risk alone
+// is enough to save; it's kept on the field, not on the observation.
 // As a sheet by default; `inline` renders it as a page (the + button's Scouting tab),
 // where saving clears the pest, pressure and note but keeps the field, ready for the next.
 // Writes straight to Supabase like every other write in the app — there is no offline
 // queue, so with no signal it says so and keeps what was typed for a retry.
-export default function ScoutingForm({ fields, pests, orgId, theme, isMobile, styles, onClose, onSaved, showToast, inline = false }) {
+export default function ScoutingForm({ fields, pests, orgId, theme, isMobile, styles, onClose, onSaved, showToast, inline = false,
+  hazards = [], onHazardsChange }) {
   const { inp, sel, labelT } = styles;
   const [fieldId, setFieldId]   = useState(null);
   const [fieldQ, setFieldQ]     = useState("");
@@ -19,29 +23,60 @@ export default function ScoutingForm({ fields, pests, orgId, theme, isMobile, st
   const [saving, setSaving]     = useState(false);
   const [attachments, setAttachments] = useState([]);
   const [uploading, setUploading]     = useState(false);
+  const [driftOpen, setDriftOpen]     = useState(false);
+  const [driftSides, setDriftSides]   = useState([]);       // sides of the field picked
+  const [driftKind, setDriftKind]     = useState("houses");
 
   const field = fields.find(f => f.id === fieldId) || null;
   const q = fieldQ.trim().toLowerCase();
   const fieldMatches = q ? fields.filter(f => (f.name || "").toLowerCase().includes(q)).slice(0, 8) : [];
-  const ready = !!field && !!pest && !!pressure && !saving && !uploading;
+  const fieldHazards = field ? hazards.filter(h => h.field_id === field.id) : [];
+  const hasObservation = !!pest && !!pressure;
+  const hasDrift = driftSides.length > 0;
+  // Either a pest with its pressure, or a drift risk on its own (a half-filled pest blocks it).
+  const ready = !!field && (hasObservation || (hasDrift && !pest && !pressure)) && !saving && !uploading;
+
+  const failed = (error) => {
+    const offline = typeof navigator !== "undefined" && navigator.onLine === false;
+    showToast(offline ? "No signal — not saved. Try again when you have signal." : "Couldn't save: " + error.message);
+  };
 
   const save = async () => {
     if (!ready) return;
     setSaving(true);
-    const { data, error } = await supabase.from("scouting_observations")
-      .insert({ org_id: orgId, field_id: field.id, pest, pressure, notes: notes.trim() || null, attachments })
-      .select()
-      .single();
+    let data = null;
+    if (hasObservation) {
+      const res = await supabase.from("scouting_observations")
+        .insert({ org_id: orgId, field_id: field.id, pest, pressure, notes: notes.trim() || null, attachments })
+        .select()
+        .single();
+      if (res.error) { setSaving(false); failed(res.error); return; }
+      data = res.data;
+    }
+    if (hasDrift) {
+      const rows = driftSides.map(direction => ({ org_id: orgId, field_id: field.id, direction, kind: driftKind,
+        note: !hasObservation && notes.trim() ? notes.trim() : null }));
+      const res = await supabase.from("drift_hazards").insert(rows).select();
+      if (res.error) { setSaving(false); failed(res.error); return; }
+      onHazardsChange?.([...hazards, ...(res.data || [])]);
+    }
     setSaving(false);
-    if (error) {
-      const offline = typeof navigator !== "undefined" && navigator.onLine === false;
-      showToast(offline ? "No signal — not saved. Try again when you have signal." : "Couldn't save: " + error.message);
+    showToast(hasObservation
+      ? `Logged ${pest} on ${field.name}${hasDrift ? " + drift risk" : ""}`
+      : `Drift risk saved on ${field.name}`, "success");
+    if (data) onSaved?.(data);
+    if (inline) {
+      setPest(""); setPressure(""); setNotes(""); setAttachments([]);
+      setDriftSides([]); setDriftOpen(false);
       return;
     }
-    showToast(`Logged ${pest} on ${field.name}`, "success");
-    onSaved?.(data);
-    if (inline) { setPest(""); setPressure(""); setNotes(""); setAttachments([]); return; }
     onClose();
+  };
+
+  const removeHazard = async (h) => {
+    const { error } = await supabase.from("drift_hazards").delete().eq("id", h.id);
+    if (error) { failed(error); return; }
+    onHazardsChange?.(hazards.filter(x => x.id !== h.id));
   };
 
   const label = (text) => <label style={{ ...labelT, marginBottom: 6 }}>{text}</label>;
@@ -123,6 +158,66 @@ export default function ScoutingForm({ fields, pests, orgId, theme, isMobile, st
               );
             })}
           </div>
+        </div>
+
+        <div style={{ marginBottom: 16 }}>
+          {label("Drift risk nearby")}
+          {fieldHazards.length > 0 && (
+            <div style={{ display: "flex", flexDirection: "column", gap: 5, marginBottom: 8 }}>
+              {fieldHazards.map(h => (
+                <div key={h.id} style={{ display: "flex", alignItems: "center", gap: 8, background: theme.tintAmber || theme.fill, borderRadius: 10, padding: "7px 10px", fontSize: 13 }}>
+                  <span style={{ flex: 1, color: theme.ink }}>
+                    <b>{hazardLabel(h)}</b>
+                    <span style={{ color: theme.ink2 }}> · no {avoidWinds([h]).join("/")} wind</span>
+                    {h.note && <span style={{ color: theme.mut }}> · {h.note}</span>}
+                  </span>
+                  <button type="button" onClick={() => removeHazard(h)} aria-label={`Remove ${hazardLabel(h)}`}
+                    style={{ background: "none", border: "none", color: theme.mut, fontSize: 18, lineHeight: 1, cursor: "pointer", padding: 2 }}>×</button>
+                </div>
+              ))}
+            </div>
+          )}
+          {!driftOpen ? (
+            <button type="button" onClick={() => setDriftOpen(true)} disabled={!field}
+              style={{ width: "100%", padding: "11px 12px", borderRadius: 11, border: `1.5px dashed ${theme.inputLine}`, background: theme.card,
+                color: field ? theme.onGreen : theme.mut, fontSize: 13.5, fontWeight: 700, cursor: field ? "pointer" : "default", fontFamily: "inherit" }}>
+              {field ? "+ Houses, crop or water next to this field" : "Pick a field first"}
+            </button>
+          ) : (
+            <div style={{ background: theme.card, border: `1px solid ${theme.line}`, borderRadius: 12, padding: 12 }}>
+              <div style={{ fontSize: 12.5, color: theme.ink2, marginBottom: 8 }}>Which side of the field is it on?</div>
+              {/* Compass: the field in the middle, tap the sides it's on */}
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 6, maxWidth: 240, margin: "0 auto 12px" }}>
+                {["NW", "N", "NE", "W", null, "E", "SW", "S", "SE"].map((d, i) => d ? (
+                  <button key={d} type="button" onClick={() => setDriftSides(s => s.includes(d) ? s.filter(x => x !== d) : [...s, d])}
+                    style={{ padding: "11px 0", borderRadius: 10, fontSize: 14, fontWeight: 800, cursor: "pointer", fontFamily: "inherit",
+                      border: `2px solid ${driftSides.includes(d) ? theme.amber || theme.green : "transparent"}`,
+                      background: driftSides.includes(d) ? (theme.tintAmber || theme.tintGreen) : theme.fill,
+                      color: driftSides.includes(d) ? (theme.amber || theme.onGreen) : theme.ink2 }}>{d}</button>
+                ) : (
+                  <div key={i} style={{ display: "flex", alignItems: "center", justifyContent: "center", fontSize: 11, fontWeight: 800, color: theme.mut,
+                    border: `1.5px dashed ${theme.line}`, borderRadius: 10 }}>FIELD</div>
+                ))}
+              </div>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 10 }}>
+                {HAZARD_KINDS.map(k => {
+                  const on = driftKind === k.key;
+                  return (
+                    <button key={k.key} type="button" onClick={() => setDriftKind(k.key)}
+                      style={{ padding: "8px 12px", borderRadius: 999, fontSize: 13, fontWeight: 700, cursor: "pointer", fontFamily: "inherit",
+                        border: `1.5px solid ${on ? theme.green : theme.line}`, background: on ? theme.tintGreen : theme.card, color: on ? theme.onGreen : theme.ink2 }}>{k.label}</button>
+                  );
+                })}
+              </div>
+              <div style={{ fontSize: 13, color: hasDrift ? theme.ink : theme.mut, fontWeight: hasDrift ? 700 : 500 }}>
+                {hasDrift
+                  ? <>Don't spray with a <span style={{ color: theme.amber || theme.ink }}>{avoidWinds(driftSides.map(direction => ({ direction }))).join(", ")}</span> wind</>
+                  : "Tap a side to see which winds to avoid."}
+              </div>
+              <button type="button" onClick={() => { setDriftOpen(false); setDriftSides([]); }}
+                style={{ marginTop: 8, background: "none", border: "none", color: theme.mut, fontSize: 12.5, fontWeight: 700, cursor: "pointer", fontFamily: "inherit", padding: 0 }}>Cancel drift risk</button>
+            </div>
+          )}
         </div>
 
         <div style={{ marginBottom: 16 }}>

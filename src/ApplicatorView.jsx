@@ -4,6 +4,7 @@ import ApplicatorMapView from "./ApplicatorMapView";
 import TargetZoneBadge, { isTargetZone } from "./TargetZoneBadge";
 import { AttachmentStrip } from "./Attachments";
 import { attachmentList } from "./utils/attachments";
+import { avoidWinds, hazardsAtRisk, hazardLabel } from "./utils/drift";
 
 function fmtDate(d) {
   if (!d) return "";
@@ -79,7 +80,7 @@ const LIGHT_FALLBACK = {
   navOff:"#999", inputLine:"#c8dbb0",
 };
 
-export default function ApplicatorView({ tickets, fieldLibrary, onSaveFieldSchedule, onReorderFields, isOwner, onPrintTicket, onToggleQueue, farmLat, farmLng, onRefresh, isMobile, theme, topInset = 0, bottomInset = 0, headerSlot = null, onDetailChange }) {
+export default function ApplicatorView({ tickets, fieldLibrary, onSaveFieldSchedule, onReorderFields, isOwner, onPrintTicket, onToggleQueue, farmLat, farmLng, onRefresh, isMobile, theme, topInset = 0, bottomInset = 0, headerSlot = null, onDetailChange, driftHazards = [] }) {
   const t_ = theme || LIGHT_FALLBACK;
   const [selectedTicket,    setSelectedTicket]    = useState(null);
   const [focusFieldId,      setFocusFieldId]      = useState(null);
@@ -478,6 +479,18 @@ export default function ApplicatorView({ tickets, fieldLibrary, onSaveFieldSched
                     {parseFloat(f.acres || 0).toFixed(2)} ac
                     {started && !reorderMode && <span style={{ marginLeft: 6, color: t_.green, fontWeight: 600, whiteSpace: "nowrap" }}>{"\u25B6\uFE0E"} {fmtHHMM(entry.actualTimeStart)}</span>}
                   </div>
+                  {(() => {
+                    // Drift risks beside this field; red when the wind (measured at start, else the ticket's) blows toward one.
+                    const hz = driftHazards.filter(h => h.field_id === f.id);
+                    if (!hz.length) return null;
+                    const wind = entry.fieldWeather?.windDir || t.windDir;
+                    const risk = hazardsAtRisk(hz, wind).length > 0;
+                    return (
+                      <div style={{ fontSize: 11.5, fontWeight: 700, color: risk ? t_.red : t_.amber, marginTop: 2 }}>
+                        ⚠ {hz.map(hazardLabel).join(", ")} · {risk ? `${wind} wind blows toward it` : `no ${avoidWinds(hz).join("/")} wind`}
+                      </div>
+                    );
+                  })()}
                 </div>
                 {!reorderMode && (f.centroid_lat && f.centroid_lng ? (
                   <a
