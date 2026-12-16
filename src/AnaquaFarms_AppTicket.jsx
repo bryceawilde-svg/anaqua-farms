@@ -2047,6 +2047,20 @@ export default function App() {
   const acctLabelT = { fontSize:11.5, fontWeight:800, letterSpacing:"0.08em", textTransform:"uppercase",
     color: theme.mut, margin: isMobile ? "22px 6px 8px" : "28px 4px 10px" };
   const acctColsT = isMobile ? undefined : { columnCount: isNarrowDesk ? 1 : 2, columnGap:16 };
+  // Account sections: a plain label on desktop; on phones a tappable row that
+  // opens the section, so the page is a short list instead of six screens.
+  const acctHead = (key, title, summary) => !isMobile ? <div style={acctLabelT}>{title}</div> : (
+    <button onClick={() => setAcctOpen(o => ({ ...o, [key]: !o[key] }))} aria-expanded={!!acctOpen[key]} style={{
+      ...acctCardT, width:"100%", display:"flex", alignItems:"center", justifyContent:"space-between", gap:10,
+      padding:"14px 16px", marginBottom:10, cursor:"pointer", fontFamily:"inherit", textAlign:"left",
+    }}>
+      <span style={{ minWidth:0 }}>
+        <span style={{ display:"block", fontSize:15, fontWeight:800, color: theme.ink }}>{title}</span>
+        <span style={{ display:"block", fontSize:12.5, color: theme.mut, marginTop:2 }}>{summary}</span>
+      </span>
+      <span aria-hidden="true" style={{ color: theme.mut, fontSize:22, lineHeight:1, transform: acctOpen[key] ? "rotate(90deg)" : "none", transition:"transform 0.15s" }}>›</span>
+    </button>
+  );
   // A tappable settings row (phone): label on the left, chevron on the right.
   const acctRow = (label, onClick, { danger = false, open = false } = {}) => (
     <button onClick={onClick} style={{
@@ -2147,6 +2161,19 @@ export default function App() {
   // so a long field list starts near the top of the screen.
   const [libFieldSearch,  setLibFieldSearch]  = useState("");
   const [seasonsOpen,     setSeasonsOpen]     = useState(false);
+  const [acctOpen,        setAcctOpen]        = useState({});
+  // Long libraries render a page at a time; a phone drawing 400 field cards at
+  // once is slow to open and a long way to scroll.
+  const LIB_PAGE = 50;
+  const [libFieldLimit, setLibFieldLimit] = useState(LIB_PAGE);
+  useEffect(() => { setLibFieldLimit(LIB_PAGE); }, [libFieldSearch, fieldCropFilter]);
+  const [libChemSearch, setLibChemSearch] = useState("");
+  const [libChemLimit,  setLibChemLimit]  = useState(LIB_PAGE);
+  useEffect(() => { setLibChemLimit(LIB_PAGE); }, [libChemSearch]);
+  const libChemMatch = c => {
+    const q = libChemSearch.trim().toLowerCase();
+    return !q || [c.name, c.activeIngredient, c.epa].some(v => (v || "").toString().toLowerCase().includes(q));
+  };
   const libFieldMatch = f => (!fieldCropFilter || f.crop === fieldCropFilter)
     && (!libFieldSearch.trim() || (f.name || "").toLowerCase().includes(libFieldSearch.trim().toLowerCase()));
   const [showDrop,    setShowDrop]    = useState(false);
@@ -4264,8 +4291,13 @@ export default function App() {
           </div>
           )}
           {view === "form" ? (
-            <button onClick={() => { setForm(blank()); setEditingId(null); setManualTank(false); setManualGpa(false); setAcresOverride(""); setShowAcresInput(false); setView("log"); }}
-              style={{ background:"rgba(255,255,255,0.14)", border:"none", color:"#fff", fontSize:13, fontWeight:700, padding:"8px 14px", borderRadius:11, cursor:"pointer" }}>
+            <button onClick={() => {
+                // One tap here used to throw away a half-built ticket with no warning.
+                const started = (form.selectedFields || []).length || (form.chemRows || []).length || (form.notes || "").trim();
+                if (started && !window.confirm(editingId ? "Discard your changes to this ticket?" : "Discard this ticket? What you've entered will be lost.")) return;
+                setForm(blank()); setEditingId(null); setManualTank(false); setManualGpa(false); setAcresOverride(""); setShowAcresInput(false); setView("log");
+              }}
+              style={{ background:"rgba(255,255,255,0.14)", border:"none", color:"#fff", fontSize:14, fontWeight:700, padding:"11px 16px", borderRadius:11, cursor:"pointer", fontFamily:"inherit" }}>
               Cancel
             </button>
           ) : (
@@ -4514,7 +4546,7 @@ export default function App() {
               <div style={{ display:"flex", alignItems:"center", gap:8, marginBottom: isMobile ? 8 : 12, flexWrap:"wrap" }}>
                 <button onClick={fetchWeather} disabled={wxLoading} style={{
                   background: theme.tintBlue, color: theme.blue, border:"none", borderRadius:10,
-                  padding: isMobile ? "8px 12px" : "9px 14px", cursor: wxLoading ? "default" : "pointer", opacity: wxLoading ? 0.7 : 1,
+                  padding: isMobile ? "11px 14px" : "9px 14px", cursor: wxLoading ? "default" : "pointer", opacity: wxLoading ? 0.7 : 1,
                   fontSize:13, fontWeight:700, display:"flex", alignItems:"center", gap:6, fontFamily:"inherit",
                 }}>
                   {wxLoading
@@ -4638,8 +4670,8 @@ export default function App() {
                               setAiSuggestions([]);
                             }}
                             style={{
-                              padding:"5px 11px", border:"1.5px solid", borderRadius:20,
-                              cursor:"pointer", fontSize:12, fontWeight:700, fontFamily:"inherit",
+                              padding: isMobile ? "9px 14px" : "5px 11px", border:"1.5px solid", borderRadius:20,
+                              cursor:"pointer", fontSize: isMobile ? 13 : 12, fontWeight:700, fontFamily:"inherit",
                               transition:"all 0.12s",
                               ...pillBtn(on),
                             }}
@@ -4721,8 +4753,8 @@ export default function App() {
                       style={{
                         background: aiSuggestLoading ? theme.fill : theme.tintGreen,
                         color: aiSuggestLoading ? theme.mut : theme.onGreen, border:"none", borderRadius:10,
-                        padding:"8px 14px", cursor: aiSuggestLoading ? "default" : "pointer",
-                        fontSize:12.5, fontWeight:700, fontFamily:"inherit",
+                        padding: isMobile ? "11px 14px" : "8px 14px", cursor: aiSuggestLoading ? "default" : "pointer",
+                        fontSize: isMobile ? 13 : 12.5, fontWeight:700, fontFamily:"inherit",
                       }}
                     >{aiSuggestLoading ? "Suggesting…" : "✦ Suggest chemicals"}</button>
                     {aiSuggestions.length > 0 && (
@@ -7354,7 +7386,7 @@ export default function App() {
 
               {isMobile ? (
                 <div style={{ display:"flex", flexDirection:"column", gap:9 }}>
-                  {fieldLibrary.filter(libFieldMatch).map(f => {
+                  {fieldLibrary.filter(libFieldMatch).slice(0, libFieldLimit).map(f => {
                     const isEditing = editingFieldId === f.id;
                     const editCrop = editFieldDraft.crop || "";
                     const editTraits = editFieldDraft.traits || [];
@@ -7404,6 +7436,10 @@ export default function App() {
                             <button onClick={() => setEditingFieldId(null)} style={{ flex:1, padding:10, borderRadius:10, border:`1.5px solid ${theme.inputLine}`, background: theme.card, color: theme.ink2, fontWeight:700, fontSize:13, cursor:"pointer" }}>Cancel</button>
                             <button onClick={saveFieldEdit} style={{ flex:1, padding:10, borderRadius:10, border:"none", background: theme.green, color:"#fff", fontWeight:700, fontSize:13, cursor:"pointer" }}>Save</button>
                           </div>
+                          {/* Delete lives here, not on every row next to Edit, so a slip can't reach it */}
+                          <button onClick={() => { setEditingFieldId(null); deleteField(f.id); }} style={{
+                            width:"100%", marginTop:10, padding:11, borderRadius:10, border:"none", background: theme.tintRed,
+                            color: theme.red, fontWeight:700, fontSize:13, cursor:"pointer", fontFamily:"inherit" }}>Delete field</button>
                         </div>
                       );
                     }
@@ -7454,7 +7490,6 @@ export default function App() {
                               style={{ width:38, height:38, borderRadius:9, background: theme.fill, border:"none", cursor:"pointer", color: theme.ink2, display:"flex", alignItems:"center", justifyContent:"center" }}>
                               <svg width="16" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4z" /><path d="M14 6l4 4" /></svg>
                             </button>
-                            <button onClick={() => deleteField(f.id)} aria-label={`Delete ${f.name}`} style={delBtnT}>×</button>
                           </div>}
                         </div>
                       </div>
@@ -7476,7 +7511,7 @@ export default function App() {
                     </tr>
                   </thead>
                   <tbody>
-                    {fieldLibrary.filter(libFieldMatch).map(f => {
+                    {fieldLibrary.filter(libFieldMatch).slice(0, libFieldLimit).map(f => {
                       const isEditing = editingFieldId === f.id;
                       if (isEditing) {
                         const editCrop = editFieldDraft.crop || "";
@@ -7644,6 +7679,16 @@ export default function App() {
                 </table>
               </div>
               )}
+              {(() => {
+                const total = fieldLibrary.filter(libFieldMatch).length;
+                if (total <= libFieldLimit) return null;
+                return (
+                  <button onClick={() => setLibFieldLimit(l => l + LIB_PAGE * 2)} style={{
+                    ...softBtnT, width:"100%", marginTop:10, padding:"13px 0", fontSize:14 }}>
+                    Show more fields ({total - libFieldLimit} not shown)
+                  </button>
+                );
+              })()}
             </div>
           </div>
         )}
@@ -8078,9 +8123,19 @@ export default function App() {
 
             <div style={{...cardT, padding: isMobile ? "10px 10px" : "18px 20px"}}>
               <div style={sectionTitleT}>Chemical Library ({chemicals.length})</div>
+              {chemicals.length > 8 && (
+                <div style={{ marginBottom:10 }}>
+                  <input type="search" value={libChemSearch} onChange={e => setLibChemSearch(e.target.value)}
+                    placeholder={`Search ${chemicals.length} chemicals by name, ingredient or EPA #…`} aria-label="Search chemicals"
+                    style={{ ...inp, width:"100%", boxSizing:"border-box", fontSize: isMobile ? 16 : 13 }} />
+                  {libChemSearch && chemicals.filter(libChemMatch).length === 0 && (
+                    <div style={{ ...noteT, marginTop:8 }}>No chemicals match “{libChemSearch}”.</div>
+                  )}
+                </div>
+              )}
               {isMobile ? (
                 <div style={{ display:"flex", flexDirection:"column", gap:9 }}>
-                  {chemicals.map(c => {
+                  {chemicals.filter(libChemMatch).slice(0, libChemLimit).map(c => {
                     const isEditing = editingChemId === c.id;
                     if (isEditing) {
                       const draftIsDryOrLb = chemContainerIsLb(editChemDraft);
@@ -8212,7 +8267,7 @@ export default function App() {
                     ))}</tr>
                   </thead>
                   <tbody>
-                    {chemicals.map(c => {
+                    {chemicals.filter(libChemMatch).slice(0, libChemLimit).map(c => {
                       const isEditing = editingChemId === c.id;
                       if (isEditing) {
                         const draftIsDryOrLb = chemContainerIsLb(editChemDraft);
@@ -8329,6 +8384,16 @@ export default function App() {
                 </table>
               </div>
               )}
+              {(() => {
+                const total = chemicals.filter(libChemMatch).length;
+                if (total <= libChemLimit) return null;
+                return (
+                  <button onClick={() => setLibChemLimit(l => l + LIB_PAGE * 2)} style={{
+                    ...softBtnT, width:"100%", marginTop:10, padding:"13px 0", fontSize:14 }}>
+                    Show more chemicals ({total - libChemLimit} not shown)
+                  </button>
+                );
+              })()}
             </div>
 
             {/* Pest Library */}
@@ -8445,8 +8510,8 @@ export default function App() {
               )}
             </div>
 
-            <div style={acctLabelT}>Farm</div>
-            <div style={acctColsT}>
+            {acctHead("farm", "Farm", "Plan, location, units, crops, features")}
+            {(!isMobile || acctOpen.farm) && (<div style={acctColsT}>
             {/* Org plan */}
             {isOwner && (
               <div style={{ ...acctCardT, display:"flex", alignItems:"center", justifyContent:"space-between", flexWrap:"wrap", gap:8 }}>
@@ -8618,10 +8683,10 @@ export default function App() {
                 })}
               </div>
             )}
-            </div>
+            </div>)}
 
-            <div style={acctLabelT}>Team</div>
-            <div style={acctColsT}>
+            {acctHead("team", "Team", "Members and invites")}
+            {(!isMobile || acctOpen.team) && (<div style={acctColsT}>
             {/* Members list */}
             <div style={acctCardT}>
               <div style={sectionTitleT}>Members</div>
@@ -8768,10 +8833,10 @@ export default function App() {
                 </div>
               </div>
             )}
-            </div>
+            </div>)}
 
-            <div style={acctLabelT}>Records &amp; sharing</div>
-            <div style={acctColsT}>
+            {acctHead("records", "Records & sharing", "Reports, Sheets export, re-entry posting")}
+            {(!isMobile || acctOpen.records) && (<div style={acctColsT}>
             {/* Reporting — the TDA report of every record is free; date ranges and CSV are Pro */}
             <div style={acctCardT}>
               <div style={sectionTitleT}>Reports</div>
@@ -9012,10 +9077,10 @@ export default function App() {
                 )}
               </div>
             )}
-            </div>
+            </div>)}
 
-            <div style={acctLabelT}>App</div>
-            <div style={acctColsT}>
+            {acctHead("app", "App", "Appearance and setup guide")}
+            {(!isMobile || acctOpen.app) && (<div style={acctColsT}>
             {/* Appearance */}
             <div style={acctCardT}>
               <div style={{ ...sectionTitleT, marginBottom:10 }}>Appearance</div>
@@ -9066,7 +9131,7 @@ export default function App() {
                 )}
               </div>
             )}
-            </div>
+            </div>)}
 
             <div style={{ height: isMobile ? 14 : 18 }} />
             {/* Danger Zone */}
