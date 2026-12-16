@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect, useCallback } from "react";
 import { supabase, SUPABASE_URL } from "./supabaseClient";
-import { fmtAcres, fmtAcresShort, fmtTankVol, fmtGpa, fmtTemp, fmtWindSpeed, areaLabel, tankLabel, sprayRateLabel, windSpeedLabel, tempLabel, AC_TO_HA, GAL_TO_L, LB_TO_KG } from "./utils/units";
+import { fmtAcres, fmtAcresShort, fmtTankVol, fmtGpa, areaLabel, tankLabel, sprayRateLabel, windSpeedLabel, tempLabel, AC_TO_HA, GAL_TO_L, LB_TO_KG } from "./utils/units";
 import { parseCSV, csvCell } from "./utils/csv";
 import FieldMapPicker from "./FieldMapPicker";
 import FieldFilter from "./FieldFilter";
@@ -1019,8 +1019,8 @@ function downloadTDAReport(allTickets, orgName, chemicals) {
         <td>${c.epa||"—"}</td>
         <td>${c.ratePerAcre||"—"} ${c.unit||""}/ac</td>
         <td><strong>${totalAmt}</strong></td>
-        <td class="nowrap">${t.windSpeed||"—"} mph ${t.windDir||""}</td>
-        <td>${t.airTemp||"—"}°F</td>
+        <td class="nowrap">${(fs.fieldWeather?.windSpeed ?? t.windSpeed) || "—"} mph ${(fs.fieldWeather?.windDir ?? t.windDir) || ""}</td>
+        <td>${(fs.fieldWeather?.airTemp ?? t.airTemp) || "—"}°F</td>
         <td>${t.equipmentType||"—"}</td>
         <td>${t.licensedApplicant||"—"}<br/><span class="sub">${t.licensedApplicantLicense||""}</span></td>
         <td>${t.nonLicensedApplicant||"—"}</td>
@@ -2123,17 +2123,16 @@ export default function App() {
     const lic   = lastLic   || (licensed.length === 1  ? licensed[0]  : null);
     return {
     date: new Date().toISOString().slice(0,10),
-    timeStart: (() => {
-      const d = new Date(); d.setHours(d.getHours() + 1);
-      return `${String(d.getHours()).padStart(2,"0")}:${String(d.getMinutes()).padStart(2,"0")}`;
-    })(),
+    // No planned start or weather: the record takes each field's real times and
+    // weather from the cab, and a default here would stand in for them on reports.
+    timeStart: "",
     timeEnd: "",
     selectedFields: [],
     crop: "",
     targetPest: [],
     windSpeed: "",
-    windDir: "SE",
-    airTemp: "85",
+    windDir: "",
+    airTemp: "",
     tankSize: "",
     pressure: "",
     galPerAcre: "",
@@ -2162,9 +2161,7 @@ export default function App() {
   const [libFieldSearch,  setLibFieldSearch]  = useState("");
   const [seasonsOpen,     setSeasonsOpen]     = useState(false);
   const [acctOpen,        setAcctOpen]        = useState({});
-  // New ticket on phones: the time/weather grid and Notes & photos fold to one
-  // line each, since both are usually already right or left empty.
-  const [whenOpen,        setWhenOpen]        = useState(false);
+  // New ticket on phones: Notes & photos folds to one row, as it is usually empty.
   const [notesOpen,       setNotesOpen]       = useState(false);
   // Long libraries render a page at a time; a phone drawing 400 field cards at
   // once is slow to open and a long way to scroll.
@@ -2202,8 +2199,6 @@ export default function App() {
   });
   const [acresOverride,  setAcresOverride]  = useState("");   // empty = use auto-sum
   const [showAcresInput, setShowAcresInput] = useState(false);
-  const [wxLoading,   setWxLoading]   = useState(false);
-  const [wxError,     setWxError]     = useState("");
   const [editingId,   setEditingId]   = useState(null);
   const [isSaving,    setIsSaving]    = useState(false);
   const [toast,       setToast]       = useState(null);
@@ -2265,8 +2260,8 @@ export default function App() {
     if (isMobile) window.scrollTo(0, 0);
   }, [view, libTab]);
 
-  // Each ticket opened on a phone starts with time/weather and notes folded.
-  useEffect(() => { setWhenOpen(false); setNotesOpen(false); }, [view, editingId]);
+  // Each ticket opened on a phone starts with Notes & photos folded.
+  useEffect(() => { setNotesOpen(false); }, [view, editingId]);
 
   const showToast = (message, type = "error") => {
     setToast({ message, type });
@@ -2556,9 +2551,9 @@ export default function App() {
 
     if (data.equipment) {
       // The database assigns the id; read it back so the local record matches the row.
-      const rec = { name: data.equipment.name, acresPerHour: data.equipment.acresPerHour };
+      const rec = { name: data.equipment.name };
       const { data: eqRow, error: eqErr } = await supabase.from("equipment").insert({
-        name: rec.name, acres_per_hour: rec.acresPerHour,
+        name: rec.name,
         user_id: session.user.id, org_id: currentOrg.id,
       }).select("id").single();
       if (eqErr) showToast("The sprayer didn't save: " + eqErr.message);
@@ -2814,35 +2809,6 @@ export default function App() {
   const acresPerHour  = selectedEquip?.acresPerHour || 75;
 
   // Convert wind degrees to compass direction
-  const degreesToDir = (deg) => {
-    const dirs = ["N","NE","E","SE","S","SW","W","NW"];
-    return dirs[Math.round(deg / 45) % 8];
-  };
-
-  // 78569 = Mission/McAllen TX area — geocoded coords
-  // Use org-configured farm location; fall back to central McAllen if not set
-  const WX_LAT = currentOrg?.farm_lat  || 26.2159;
-  const WX_LON = currentOrg?.farm_lng  || -98.3253;
-
-  const fetchWeather = async () => {
-    setWxLoading(true);
-    setWxError("");
-    try {
-      // Open-Meteo: free, no API key, CORS-friendly
-      const url = `https://api.open-meteo.com/v1/forecast?latitude=${WX_LAT}&longitude=${WX_LON}&current=temperature_2m,wind_speed_10m,wind_direction_10m&temperature_unit=fahrenheit&wind_speed_unit=mph`;
-      const res  = await fetch(url);
-      const data = await res.json();
-      const cur  = data.current;
-      set("windSpeed", String(Math.round(cur.wind_speed_10m)));
-      set("windDir",   degreesToDir(Math.round(cur.wind_direction_10m)));
-      set("airTemp",   String(Math.round(cur.temperature_2m)));
-      setWxError("");
-    } catch (err) {
-      setWxError("Weather unavailable. Check your internet connection and try again.");
-    } finally {
-      setWxLoading(false);
-    }
-  };
 
   // Stable key of only EPA-having chemical IDs — no-EPA chemicals never trigger AI
   const chemIdKey = form.chemRows
@@ -2930,7 +2896,6 @@ export default function App() {
       !form.selectedFields.length               && "Fields",
       form.selectedFields.length && !form.crop  && "Crop / site (set a crop on these fields in Library)",
       !(Array.isArray(form.targetPest) ? form.targetPest.length : form.targetPest) && "Target pest/weed/disease",
-      !form.windSpeed                           && "Wind speed",
       !form.equipmentType                       && "Equipment",
       !form.licensedApplicant                   && "Applicator",
       !form.tankSize                            && "Tank size",
@@ -4549,110 +4514,13 @@ export default function App() {
             <div>
             <div style={{...cardT, padding: isMobile ? "10px 10px" : "18px 20px"}}>
               <div style={sectionTitleT}>Application Info</div>
-              {/* Weather fetch button (phones: in the summary row below) */}
-              {!isMobile && (
-              <div style={{ display:"flex", alignItems:"center", gap:8, marginBottom: isMobile ? 8 : 12, flexWrap:"wrap" }}>
-                <button onClick={fetchWeather} disabled={wxLoading} style={{
-                  background: theme.tintBlue, color: theme.blue, border:"none", borderRadius:10,
-                  padding: isMobile ? "11px 14px" : "9px 14px", cursor: wxLoading ? "default" : "pointer", opacity: wxLoading ? 0.7 : 1,
-                  fontSize:13, fontWeight:700, display:"flex", alignItems:"center", gap:6, fontFamily:"inherit",
-                }}>
-                  {wxLoading
-                    ? <><span style={{ fontSize:13 }}>⏳</span> {isMobile ? "Getting…" : "Getting weather…"}</>
-                    : <><span style={{ fontSize:13 }}>📍</span> {isMobile ? "Weather" : "Get current weather"}</>
-                  }
-                </button>
-                {wxError && (
-                  <span style={{ fontSize:11.5, color: theme.red, fontWeight:600 }}>⚠ {wxError}</span>
-                )}
-                {!wxLoading && !wxError && form.windSpeed && (
-                  <span style={{ fontSize: isMobile ? 11 : 12, color: theme.onGreen, fontWeight:600 }}>
-                    ✓ {fmtWindSpeed(form.windSpeed, isMetric)} {form.windDir}, {fmtTemp(form.airTemp, isMetric)}
-                  </span>
-                )}
-              </div>
-              )}
               {(() => {
-                const ci = isMobile ? { ...inp, fontSize:16, padding:"8px 10px", minHeight:42 } : { ...inp, minHeight:40 };
                 const cs = isMobile ? { ...sel, fontSize:16, padding:"8px 10px", minHeight:42 } : { ...sel, minHeight:40 };
+                const ci = isMobile ? { ...inp, fontSize:16, padding:"8px 10px", minHeight:42 } : { ...inp, minHeight:40 };
                 const cl = isMobile ? { ...labelT, fontSize:9 } : labelT;
-                const endTime = form.timeStart && form.selectedFields.length
-                  ? fmtTime(buildFieldSchedule(form.selectedFields, form.timeStart, acresPerHour).slice(-1)[0]?.timeEnd)
-                  : "—";
-                const today = new Date().toISOString().slice(0,10);
-                const dayLabel = form.date === today ? "Today"
-                  : form.date ? new Date(form.date + "T12:00").toLocaleDateString(undefined, { month:"short", day:"numeric" }) : "No date";
                 return (<>
-              {isMobile && (
-                <div style={{ display:"flex", gap:8, alignItems:"stretch", marginBottom:8 }}>
-                  <button onClick={fetchWeather} disabled={wxLoading} aria-label="Get current weather" style={{
-                    background: theme.tintBlue, color: theme.blue, border:"none", borderRadius:12, padding:"0 13px",
-                    cursor: wxLoading ? "default" : "pointer", opacity: wxLoading ? 0.7 : 1, fontSize:13, fontWeight:700,
-                    fontFamily:"inherit", display:"flex", flexDirection:"column", alignItems:"center", justifyContent:"center", gap:2, flexShrink:0 }}>
-                    <span style={{ fontSize:16, lineHeight:1 }}>{wxLoading ? "⏳" : "📍"}</span>
-                    <span style={{ fontSize:11 }}>{wxLoading ? "Getting…" : "Weather"}</span>
-                  </button>
-                  <button onClick={() => setWhenOpen(o => !o)} aria-expanded={whenOpen} style={{
-                    flex:1, minWidth:0, display:"flex", alignItems:"center", justifyContent:"space-between", gap:8,
-                    background: theme.fill, border:"none", borderRadius:12, padding:"10px 12px", cursor:"pointer",
-                    fontFamily:"inherit", textAlign:"left" }}>
-                    <span style={{ minWidth:0 }}>
-                      <span style={{ display:"block", fontSize:14, fontWeight:700, color: theme.ink }}>
-                        {dayLabel} · {form.timeStart ? fmtTime(form.timeStart) : "no start"}{endTime !== "—" ? ` → ${endTime}` : ""}
-                      </span>
-                      <span style={{ display:"block", fontSize:12.5, marginTop:2, fontWeight:600,
-                        color: form.windSpeed && form.airTemp ? theme.mut : theme.amber }}>
-                        {form.windSpeed ? `${fmtWindSpeed(form.windSpeed, isMetric)} ${form.windDir || ""}` : "Wind not set"}
-                        {" · "}{form.airTemp ? fmtTemp(form.airTemp, isMetric) : "temp not set"}
-                      </span>
-                    </span>
-                    <span aria-hidden="true" style={{ color: theme.mut, fontSize:13, fontWeight:700, flexShrink:0 }}>{whenOpen ? "Done" : "Edit"}</span>
-                  </button>
-                </div>
-              )}
-              {isMobile && wxError && (
-                <div style={{ fontSize:12, color: theme.red, fontWeight:600, marginBottom:8 }}>⚠ {wxError}</div>
-              )}
-              {/* Mobile: two columns at 16px (iOS zooms the page on inputs under 16px).
-                  `order` pairs Wind with Wind Dir and moves the read-only Est. End last. */}
-              {(!isMobile || whenOpen) && (
-              <div style={{ display:"grid", gridTemplateColumns: isMobile ? "1fr 1fr" : "repeat(3, minmax(0,1fr))", gap: isMobile ? 8 : 12, marginBottom: isMobile ? 8 : 12 }}>
-                <div style={isMobile ? { order:1, minWidth:0 } : undefined}>
-                  <label style={cl}>Date</label>
-                  <input type="date" value={form.date} onChange={e => set("date",e.target.value)} style={ci}/>
-                </div>
-                <div style={isMobile ? { order:2, minWidth:0 } : undefined}>
-                  <label style={cl}>Start</label>
-                  <input type="time" value={form.timeStart} onChange={e => set("timeStart",e.target.value)} style={ci}/>
-                </div>
-                <div style={isMobile ? { order:6, minWidth:0 } : undefined}>
-                  <label style={cl}>Est. End</label>
-                  <div style={{
-                    border:"1.5px solid transparent", borderRadius:10, padding: isMobile ? "8px 10px" : "8px 11px", boxSizing:"border-box",
-                    background: theme.tintGreen, display:"flex", alignItems:"center", minHeight: isMobile ? 42 : 40,
-                  }}>
-                    <span style={{ fontSize: isMobile ? 16 : 14, fontWeight:700, color: theme.onGreen, fontFamily:"'Space Grotesk',monospace" }}>{endTime}</span>
-                  </div>
-                </div>
-                <div style={isMobile ? { order:3, minWidth:0 } : undefined}>
-                  <label style={cl}>Wind ({windSpeedLabel(isMetric)})</label>
-                  <input type="number" value={form.windSpeed} onChange={e => set("windSpeed",e.target.value)} style={ci} placeholder="8" min="0"/>
-                </div>
-                <div style={isMobile ? { order:4, minWidth:0 } : undefined}>
-                  <label style={cl}>Wind Dir</label>
-                  <select value={form.windDir} onChange={e => set("windDir",e.target.value)} style={cs}>
-                    <option value="">—</option>
-                    {WIND_DIRS.map(d => <option key={d}>{d}</option>)}
-                  </select>
-                </div>
-                <div style={isMobile ? { order:5, minWidth:0 } : undefined}>
-                  <label style={cl}>Air Temp ({tempLabel(isMetric)})</label>
-                  <input type="number" value={form.airTemp} onChange={e => set("airTemp",e.target.value)} style={ci} placeholder="85" min="0"/>
-                </div>
-              </div>
-              )}
               {/* Equipment / Applicator — mobile: equipment full width, the two applicators below */}
-              <div style={{ display:"grid", gridTemplateColumns: isMobile ? "1fr 1fr" : "repeat(3, minmax(0,1fr))", gap: isMobile ? 8 : 12, marginBottom: isMobile ? 14 : 4 }}>
+              <div style={{ display:"grid", gridTemplateColumns: isMobile ? "1fr 1fr" : "repeat(3, minmax(0,1fr))", gap: isMobile ? 8 : 12, marginBottom: 4 }}>
                 <div style={isMobile ? { gridColumn:"1 / -1" } : undefined}>
                   <label style={cl}>Equipment</label>
                   <select value={form.equipmentType} onChange={e => set("equipmentType",e.target.value)} style={cs}>
@@ -5108,19 +4976,6 @@ export default function App() {
                 )}
               </div>
 
-              {/* Live field schedule preview */}
-              {form.selectedFields.length > 0 && form.timeStart && (
-                <div style={{ marginBottom: isMobile ? 14 : 0, background: theme.tintGreen, borderRadius:10, padding:"9px 12px", display:"flex", alignItems:"center", justifyContent:"space-between", gap:8 }}>
-                  <div style={{ fontSize:10.5, fontWeight:800, color: theme.onGreen, letterSpacing:"0.06em" }}>
-                    FIELD SCHEDULE <span style={{ fontWeight:600, color: theme.mut }}>@ {isMetric ? `${(acresPerHour * 0.404686).toFixed(1)} ha/hr` : `${acresPerHour} ac/hr`}</span>
-                  </div>
-                  <div style={{ fontSize:12, color: theme.ink2 }}>
-                    Est. finish: <strong style={{ color: theme.onGreen, fontFamily:"'Space Grotesk',monospace" }}>
-                      {fmtTime(buildFieldSchedule(form.selectedFields, form.timeStart, acresPerHour).slice(-1)[0]?.timeEnd)}
-                    </strong>
-                  </div>
-                </div>
-              )}
             </div>
 
             {/* Notes — its own card; on phones one row until opened or filled */}
@@ -7886,27 +7741,20 @@ export default function App() {
             {/* Equipment */}
             <div style={{...cardT, padding: isMobile ? "10px 10px" : "18px 20px"}}>
               <div style={sectionTitleT}>Equipment Library</div>
-              {isOwner && <div style={{ display:"grid", gridTemplateColumns:"2fr 1fr auto", gap:10, alignItems:"end", marginBottom:12 }}>
+              {isOwner && <div style={{ display:"grid", gridTemplateColumns:"1fr auto", gap:10, alignItems:"end", marginBottom:12 }}>
                 <div>
                   <label style={labelT}>Equipment Name</label>
                   <input id="newEquipName" style={inp} placeholder="e.g. 4440 Sprayer"/>
                 </div>
-                <div>
-                  <label style={labelT}>Acres / Hr</label>
-                  <input id="newEquipAph" type="number" style={inp} placeholder="75" min="1" defaultValue="75"/>
-                </div>
                 <button onClick={() => {
                   const nameEl = document.getElementById("newEquipName");
-                  const aphEl  = document.getElementById("newEquipAph");
                   const name = nameEl.value.trim();
                   if (!name) return alert("Enter an equipment name.");
-                  const aph = parseFloat(aphEl.value) || 75;
-                  supabase.from("equipment").insert({ name, acres_per_hour: aph, user_id: session.user.id, org_id: currentOrg?.id }).select("id").single().then(({ data: row, error }) => {
+                  supabase.from("equipment").insert({ name, user_id: session.user.id, org_id: currentOrg?.id }).select("id").single().then(({ data: row, error }) => {
                     if (error) { showToast("Failed to save equipment: " + error.message); return; }
-                    setEquipment(eq => [...eq, { id: row.id, name, acresPerHour: aph }]);
+                    setEquipment(eq => [...eq, { id: row.id, name }]);
                   });
                   nameEl.value = "";
-                  aphEl.value  = "75";
                 }} style={isMobile ? addBtnT() : { ...addBtnT(), minHeight:40 }}>+ Add</button>
               </div>}
               {(
@@ -7919,10 +7767,6 @@ export default function App() {
                       <div style={{ flex:1, minWidth:0 }}>
                         <div style={{ fontSize:14, fontWeight:700, color: theme.ink }}>{eq.name}</div>
                         <div style={{ fontSize:11.5, color: theme.mut }}>Sprayer / tractor</div>
-                      </div>
-                      <div style={{ textAlign:"right" }}>
-                        <div style={{ fontFamily:"'Space Grotesk',monospace", fontSize:14, fontWeight:700, color: theme.onGreen }}>{eq.acresPerHour || 75}</div>
-                        <div style={{ fontSize:10.5, color: theme.mut }}>ac/hr</div>
                       </div>
                       {isOwner && <button onClick={() => {
                         if (!confirmDelete(eq.name, "equipment")) return;
@@ -7938,7 +7782,7 @@ export default function App() {
                       theme={theme} isMobile={isMobile}
                       title="No equipment yet"
                       blurb={isOwner
-                        ? "Add each sprayer you run, using the form above. Acres per hour is what spaces out the start and finish time for every field on a ticket — 75 is a fair opening guess, and tickets will tell you soon enough."
+                        ? "Add each sprayer you run, using the form above. It goes on each ticket and record."
                         : "No sprayers have been added to this farm yet. An owner can add them here."}
                     />
                   )}

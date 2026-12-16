@@ -94,12 +94,10 @@ const TOPICS = [
     key: "equipment",
     views: ["equipMgr"],
     title: "Equipment",
-    blurb: "The machines a ticket can be run with, and how fast each one covers ground.",
+    blurb: "The machines a ticket can be run with.",
     steps: [
       "Add each sprayer by the name you'd recognise in the cab.",
-      "Set acres per hour — that's what lays out the start and finish time for each field on a ticket.",
     ],
-    notes: ["Not sure on a number? 75 acres an hour is a reasonable starting point, and tickets will tell you soon enough."],
   },
   {
     key: "people",
