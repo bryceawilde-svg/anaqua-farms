@@ -4,7 +4,7 @@ import ApplicatorMapView from "./ApplicatorMapView";
 import TargetZoneBadge, { isTargetZone } from "./TargetZoneBadge";
 import { AttachmentStrip } from "./Attachments";
 import { attachmentList } from "./utils/attachments";
-import { avoidWinds, hazardsAtRisk, hazardLabel } from "./utils/drift";
+import { avoidWinds, hazardsAtRiskFor, hazardLine } from "./utils/drift";
 
 function fmtDate(d) {
   if (!d) return "";
@@ -484,10 +484,11 @@ export default function ApplicatorView({ tickets, fieldLibrary, onSaveFieldSched
                     const hz = driftHazards.filter(h => h.field_id === f.id);
                     if (!hz.length) return null;
                     const wind = entry.fieldWeather?.windDir || t.windDir;
-                    const risk = hazardsAtRisk(hz, wind).length > 0;
+                    const mix = (t.chemicals || []).filter(c => c.name);
+                    const risk = hazardsAtRiskFor(hz, wind, mix).length > 0;
                     return (
                       <div style={{ fontSize: 11.5, fontWeight: 700, color: risk ? t_.red : t_.amber, marginTop: 2 }}>
-                        ⚠ {hz.map(hazardLabel).join(", ")} · {risk ? `${wind} wind blows toward it` : `no ${avoidWinds(hz).join("/")} wind`}
+                        ⚠ {hz.map(h => hazardLine(h, mix)).join(", ")} · {risk ? `${wind} wind blows toward it` : `no ${avoidWinds(hz).join("/")} wind`}
                       </div>
                     );
                   })()}

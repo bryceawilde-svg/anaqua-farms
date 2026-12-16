@@ -27,6 +27,7 @@ export default function ScoutingForm({ fields, pests, orgId, theme, isMobile, st
   const [driftOpen, setDriftOpen]     = useState(false);
   const [driftSides, setDriftSides]   = useState([]);       // sides of the field picked
   const [driftKind, setDriftKind]     = useState("houses");
+  const [driftTraits, setDriftTraits] = useState([]);       // neighbor crop's herbicide traits
 
   const field = fields.find(f => f.id === fieldId) || null;
   const q = fieldQ.trim().toLowerCase();
@@ -55,7 +56,7 @@ export default function ScoutingForm({ fields, pests, orgId, theme, isMobile, st
       data = res.data;
     }
     if (hasDrift) {
-      const err = await addHazards({ orgId, fieldId: field.id, sides: driftSides, kind: driftKind,
+      const err = await addHazards({ orgId, fieldId: field.id, sides: driftSides, kind: driftKind, traits: driftTraits,
         note: !hasObservation && notes.trim() ? notes.trim() : null }, hazards, onHazardsChange);
       if (err) { setSaving(false); showToast(err); return; }
     }
@@ -66,7 +67,7 @@ export default function ScoutingForm({ fields, pests, orgId, theme, isMobile, st
     if (data) onSaved?.(data);
     if (inline) {
       setPest(""); setPressure(""); setNotes(""); setAttachments([]);
-      setDriftSides([]); setDriftOpen(false);
+      setDriftSides([]); setDriftTraits([]); setDriftOpen(false);
       return;
     }
     onClose();
@@ -170,7 +171,7 @@ export default function ScoutingForm({ fields, pests, orgId, theme, isMobile, st
             </button>
           ) : (
             <div style={{ background: theme.card, border: `1px solid ${theme.line}`, borderRadius: 12, padding: 12 }}>
-              <DriftCompass sides={driftSides} onSides={setDriftSides} kind={driftKind} onKind={setDriftKind} theme={theme} />
+              <DriftCompass sides={driftSides} onSides={setDriftSides} kind={driftKind} onKind={setDriftKind} traits={driftTraits} onTraits={setDriftTraits} theme={theme} />
               <button type="button" onClick={() => { setDriftOpen(false); setDriftSides([]); }}
                 style={{ marginTop: 8, background: "none", border: "none", color: theme.mut, fontSize: 12.5, fontWeight: 700, cursor: "pointer", fontFamily: "inherit", padding: 0 }}>Cancel drift risk</button>
             </div>

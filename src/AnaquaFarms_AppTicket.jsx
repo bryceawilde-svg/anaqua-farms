@@ -6,7 +6,7 @@ import FieldMapPicker from "./FieldMapPicker";
 import FieldFilter from "./FieldFilter";
 import { AttachmentPicker, AttachmentStrip } from "./Attachments";
 import { attachmentList } from "./utils/attachments";
-import { avoidWinds, hazardsAtRisk, hazardLabel } from "./utils/drift";
+import { avoidWinds, hazardsAtRiskFor, hazardLine } from "./utils/drift";
 import { DriftEditor, DriftBadge } from "./DriftRisks";
 import { EMPTY_FIELD_FILTERS, makeFieldFilter, countFieldFilters, lastSprayedByField, sprayedDaysAgo, lastProductByField, daysAgo } from "./fieldFilters";
 import BoundaryAssignMap from "./BoundaryAssignMap";
@@ -4756,7 +4756,9 @@ export default function App() {
                     .map(sf => ({ f: sf, hz: driftHazards.filter(h => h.field_id === sf.id) }))
                     .filter(r => r.hz.length);
                   if (!rows.length) return null;
-                  const anyRisk = rows.some(r => hazardsAtRisk(r.hz, form.windDir).length);
+                  // The mix so far: a neighbor crop tolerant of it is no worry; one that isn't is named.
+                  const mix = (form.chemRows || []).filter(r => r.chemId).map(r => chemicals.find(c => c.id === r.chemId)).filter(Boolean);
+                  const anyRisk = rows.some(r => hazardsAtRiskFor(r.hz, form.windDir, mix).length);
                   return (
                     <div style={{ background: anyRisk ? theme.tintRed || theme.tintAmber : theme.tintAmber, border:`1px solid ${anyRisk ? theme.red : theme.amber}`,
                       borderRadius:11, padding:"9px 11px", marginBottom:10, fontSize:12.5, color: theme.ink }}>
@@ -4764,10 +4766,10 @@ export default function App() {
                         {anyRisk ? `⚠ ${form.windDir} wind blows toward a drift risk` : "Drift risks next to these fields"}
                       </div>
                       {rows.map(({ f, hz }) => {
-                        const risk = hazardsAtRisk(hz, form.windDir);
+                        const risk = hazardsAtRiskFor(hz, form.windDir, mix);
                         return (
                           <div key={f.id} style={{ marginTop:2, color: risk.length ? theme.red : theme.ink2, fontWeight: risk.length ? 700 : 500 }}>
-                            {f.name}: {hz.map(hazardLabel).join(", ")} · no {avoidWinds(hz).join("/")} wind
+                            {f.name}: {hz.map(h => hazardLine(h, mix)).join(", ")} · no {avoidWinds(hz).join("/")} wind
                           </div>
                         );
                       })}

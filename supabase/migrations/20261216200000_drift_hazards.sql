@@ -13,6 +13,7 @@ CREATE TABLE IF NOT EXISTS public.drift_hazards (
   field_id    bigint NOT NULL REFERENCES public.fields(id) ON DELETE CASCADE,
   direction   text NOT NULL CHECK (direction IN ('N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW')),  -- side of the field it's on
   kind        text NOT NULL CHECK (kind IN ('houses', 'crop', 'water', 'bees', 'livestock', 'other')),
+  traits      text[] NOT NULL DEFAULT '{}',  -- a sensitive crop's herbicide traits (enlist, xtendflex, liberty, rr, conventional, unknown)
   note        text,
   user_id     uuid REFERENCES auth.users(id) ON DELETE SET NULL,
   logged_by   text,

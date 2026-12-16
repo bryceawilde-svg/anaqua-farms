@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { HAZARD_KINDS, avoidWinds, hazardLabel } from "./utils/drift";
+import { HAZARD_KINDS, NEIGHBOR_TRAITS, avoidWinds, hazardLabel, traitsLabel } from "./utils/drift";
 import { addHazards, removeHazard } from "./utils/driftStore";
 
 // Drift risks beside a field (houses, a sensitive crop, water…): which side, what it is,
@@ -30,7 +30,7 @@ export function DriftList({ hazards, theme, onRemove }) {
   );
 }
 
-export function DriftCompass({ sides, onSides, kind, onKind, theme }) {
+export function DriftCompass({ sides, onSides, kind, onKind, traits = [], onTraits, theme }) {
   const any = sides.length > 0;
   return (
     <div>
@@ -58,6 +58,21 @@ export function DriftCompass({ sides, onSides, kind, onKind, theme }) {
           );
         })}
       </div>
+      {kind === "crop" && onTraits && (
+        <div style={{ marginBottom: 10 }}>
+          <div style={{ fontSize: 12.5, color: theme.ink2, marginBottom: 6 }}>Neighbor's crop is <span style={{ color: theme.mut }}>(tap all that might be)</span></div>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+            {NEIGHBOR_TRAITS.map(t => {
+              const on = traits.includes(t.key);
+              return (
+                <button key={t.key} type="button" onClick={() => onTraits(on ? traits.filter(x => x !== t.key) : [...traits, t.key])}
+                  style={{ padding: "7px 11px", borderRadius: 999, fontSize: 12.5, fontWeight: 700, cursor: "pointer", fontFamily: "inherit",
+                    border: `1.5px solid ${on ? theme.blue : theme.line}`, background: on ? theme.tintBlue : theme.card, color: on ? theme.blue : theme.ink2 }}>{t.label}</button>
+              );
+            })}
+          </div>
+        </div>
+      )}
       <div style={{ fontSize: 13, color: any ? theme.ink : theme.mut, fontWeight: any ? 700 : 500 }}>
         {any
           ? <>Don't spray with a <span style={{ color: theme.amber || theme.ink }}>{avoidWinds(sides.map(direction => ({ direction }))).join(", ")}</span> wind</>
@@ -72,17 +87,18 @@ export function DriftEditor({ field, orgId, hazards, onHazardsChange, theme, sho
   const mine = hazards.filter(h => h.field_id === field.id);
   const [sides, setSides] = useState([]);
   const [kind, setKind]   = useState("houses");
+  const [traits, setTraits] = useState([]);
   const [note, setNote]   = useState("");
   const [saving, setSaving] = useState(false);
 
   const save = async () => {
     if (!sides.length || saving) return;
     setSaving(true);
-    const err = await addHazards({ orgId, fieldId: field.id, sides, kind, note: note.trim() }, hazards, onHazardsChange);
+    const err = await addHazards({ orgId, fieldId: field.id, sides, kind, traits, note: note.trim() }, hazards, onHazardsChange);
     setSaving(false);
     if (err) { showToast?.(err); return; }
     showToast?.(`Drift risk saved on ${field.name}`, "success");
-    setSides([]); setNote("");
+    setSides([]); setNote(""); setTraits([]);
   };
 
   return (
@@ -96,7 +112,7 @@ export function DriftEditor({ field, orgId, hazards, onHazardsChange, theme, sho
           <DriftList hazards={mine} theme={theme} onRemove={canRemove ? (h) => removeHazard(h, hazards, onHazardsChange, showToast) : null} />
         </div>
       )}
-      <DriftCompass sides={sides} onSides={setSides} kind={kind} onKind={setKind} theme={theme} />
+      <DriftCompass sides={sides} onSides={setSides} kind={kind} onKind={setKind} traits={traits} onTraits={setTraits} theme={theme} />
       <input value={note} onChange={e => setNote(e.target.value)} placeholder="Note (optional) — e.g. neighbor's cotton, school"
         style={{ width: "100%", boxSizing: "border-box", marginTop: 10, padding: "9px 11px", borderRadius: 10, border: `1.5px solid ${theme.inputLine || theme.line}`,
           background: theme.input || theme.fill, color: theme.ink, fontSize: 16, fontFamily: "inherit", outline: "none" }} />
@@ -113,7 +129,7 @@ export function DriftEditor({ field, orgId, hazards, onHazardsChange, theme, sho
 // A short badge for field lists: "⚠ Houses N, Water E".
 export function DriftBadge({ hazards, theme }) {
   if (!hazards.length) return null;
-  const short = hazards.map(h => `${HAZARD_KINDS.find(k => k.key === h.kind)?.label || "Risk"} ${h.direction}`).join(", ");
+  const short = hazards.map(h => `${HAZARD_KINDS.find(k => k.key === h.kind)?.label || "Risk"}${traitsLabel(h) ? ` (${traitsLabel(h)})` : ""} ${h.direction}`).join(", ");
   return (
     <span style={{ background: theme.tintAmber, color: theme.amber, borderRadius: 6, padding: "3px 8px", fontSize: 10.5, fontWeight: 800, lineHeight: 1.5 }}>⚠ {short}</span>
   );
