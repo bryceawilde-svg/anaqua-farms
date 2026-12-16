@@ -1815,6 +1815,18 @@ function PartialLoadCalc({ ticket, isMetric, isMobile, theme = DEFAULT_THEME, on
   );
 }
 
+// A ticket stored as "completed" that still has fields without a stop time was
+// reopened (fields added after it finished), so it belongs back in the cab queue.
+function effectiveQueueStatus(tk) {
+  const stored = tk.queue_status || "queued";
+  if (stored !== "completed") return stored;
+  const fields = tk.selected_fields || tk.selectedFields || [];
+  const sched  = tk.field_schedule  || tk.fieldSchedule  || [];
+  const pending = fields.filter(f => !sched.find(fs => fs.id === f.id)?.actualTimeEnd);
+  if (!pending.length) return "completed";
+  return sched.some(fs => fs.actualTimeStart || fs.actualTimeEnd) ? "in_progress" : "queued";
+}
+
 function normalizeTicket(tk) {
   return {
     ...tk,
@@ -1840,7 +1852,7 @@ function normalizeTicket(tk) {
     licensedApplicantLicense: tk.licensed_applicant_license || tk.licensedApplicantLicense  || "",
     nonLicensedApplicant:     tk.non_licensed_applicant     || tk.nonLicensedApplicant      || "",
     team_view:                tk.team_view                  ?? false,
-    queue_status:             tk.queue_status               || "queued",
+    queue_status:             effectiveQueueStatus(tk),
     totalAcres:               tk.total_acres                || tk.totalAcres                || "0",
     fullLoads:                tk.full_loads                 || tk.fullLoads                 || "—",
     partialAcres:             tk.partial_acres              || tk.partialAcres              || null,
