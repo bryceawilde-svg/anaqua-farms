@@ -2016,6 +2016,20 @@ export default function App() {
   const noteT = { fontSize:12.5, color: theme.ink2, lineHeight:1.45 };
   // Mobile secondary button (Rename, Cancel, CSV…).
   const softBtnT = { background: theme.fill, color: theme.ink2, border:"none", borderRadius:10, padding:"8px 13px", cursor:"pointer", fontSize:13, fontWeight:700, whiteSpace:"nowrap", fontFamily:"inherit" };
+  // Stand-in for a Pro feature on the free plan: says what it is and how to get it.
+  const proGate = (title, body, extra = {}) => (
+    <div style={{ ...cardT, padding: isMobile ? "12px 14px" : "16px 18px", marginBottom:10, ...extra }}>
+      <div style={{ display:"flex", alignItems:"center", justifyContent:"space-between", gap:8, marginBottom:6 }}>
+        <div style={{ ...sectionTitleT, marginBottom:0 }}>{title}</div>
+        <span style={{ background: theme.tintGreen, color: theme.onGreen, borderRadius:99, padding:"3px 10px", fontSize:11.5, fontWeight:800, whiteSpace:"nowrap" }}>🔒 Pro</span>
+      </div>
+      <div style={{ ...noteT, marginBottom:12 }}>{body}</div>
+      <a href="mailto:bryce@boomlog.app?subject=Upgrade%20to%20BoomLog%20Pro"
+        style={{ ...softBtnT, display:"inline-block", background: theme.green, color:"#fff", textDecoration:"none" }}>
+        Contact us to upgrade
+      </a>
+    </div>
+  );
   // Mobile status badge (import review: auto / suggested / new / add / replace …).
   const badgeT = (bg, fg) => ({ background:bg, color:fg, borderRadius:6, padding:"2px 8px", fontSize:11, fontWeight:700, whiteSpace:"nowrap" });
   // Mobile 32px delete (×) button on library cards; theme red so it reads in dark mode.
@@ -4344,7 +4358,13 @@ export default function App() {
         )}
 
         {/* ══ APPLICATOR VIEW ══════════════════════════════════════════════════════ */}
-        {view === "applicator" && (
+        {view === "applicator" && !isPro && (
+          <div style={{ padding: isMobile ? "14px 14px 120px" : 0, maxWidth:640 }}>
+            {proGate("Cab app",
+              "Send tickets to the applicator's phone: the queued jobs, the mix sheet, and a field list they check off as they spray. Works with no signal and syncs when it comes back. On the free plan, record application times on each ticket from the Tickets screen.")}
+          </div>
+        )}
+        {view === "applicator" && isPro && (
           <ApplicatorView
             tickets={tickets.filter(t => t.team_view).slice().reverse()}
             fieldLibrary={fieldLibrary}
@@ -5626,7 +5646,7 @@ export default function App() {
                         : <span style={{ background: theme.fill, color: theme.mut, borderRadius:7, padding:"3px 8px", fontSize:11, fontWeight:700, whiteSpace:"nowrap" }}>Planned</span>}
                     </span>
                     <span style={{ display:"flex", justifyContent:"flex-end" }}>
-                      {isOwner && !allDates ? (
+                      {isOwner && isPro && !allDates ? (
                         <button
                           onClick={e => { e.stopPropagation(); toggleTeamView(t.id, t.team_view); }}
                           title={t.team_view ? "In cab queue — click to remove" : "Add to cab queue"}
@@ -5654,7 +5674,7 @@ export default function App() {
                     <div style={isMobile
                       ? { padding:"10px 10px 12px", borderTop:`1px solid ${theme.divider}` }
                       : { padding:"4px 18px 18px 82px" }}>
-                      {isMobile && isOwner && !allDates && (
+                      {isMobile && isOwner && isPro && !allDates && (
                         <button
                           onClick={() => toggleTeamView(t.id, t.team_view)}
                           style={{
@@ -8244,8 +8264,10 @@ export default function App() {
               </div>
             </div>
 
-            {/* Field re-entry posting (public QR) */}
-            {isOwner && (
+            {/* Field re-entry posting (public QR) — Pro */}
+            {isOwner && !isPro && proGate("Field re-entry posting",
+              "A QR code for the field gate. Anyone who scans it sees which fields are still restricted and when each becomes safe, recalculated live, with no login.")}
+            {isOwner && isPro && (
               <div style={{ ...cardT, padding: isMobile ? "10px 12px" : "14px 18px", marginBottom:10 }}>
                 <div style={{ ...sectionTitleT, marginBottom:6 }}>Field re-entry posting</div>
                 <div style={{ ...noteT, marginBottom:12 }}>
@@ -8394,8 +8416,10 @@ export default function App() {
               </div>
             )}
 
-            {/* Sheets export token */}
-            {isOwner && (
+            {/* Sheets export token — Pro */}
+            {isOwner && !isPro && proGate("Sheets export",
+              "Pull your TDA application records into a Google Sheet automatically.")}
+            {isOwner && isPro && (
               <div style={{ ...cardT, padding: isMobile ? "10px 12px" : "14px 18px", marginBottom:10 }}>
                 <div style={{ ...sectionTitleT, marginBottom:6 }}>Sheets export</div>
                 <div style={{ ...noteT, marginBottom:12 }}>
@@ -8696,8 +8720,10 @@ export default function App() {
               )}
             </div>
 
-            {/* Invite form — owner only */}
-            {isOwner && (
+            {/* Invite form — owner only, Pro */}
+            {isOwner && !isPro && proGate("Invite your crew",
+              "Add licensed applicators and operators to your farm. They sign in on their own phones, see the cab queue, and mark fields off as they spray.")}
+            {isOwner && isPro && (
               <div style={{ ...cardT, padding: isMobile ? "10px 12px" : "14px 18px" }}>
                 <div style={sectionTitleT}>Invite Someone</div>
                 <div style={{ ...noteT, marginBottom:12 }}>
@@ -8758,7 +8784,10 @@ export default function App() {
               </div>
             )}
 
-            {/* Reporting */}
+            {/* Reporting — Pro */}
+            {!isPro && proGate("Reports",
+              "Download your application records as a CSV or a Texas TDA pesticide application report for any date range.", { marginTop:12 })}
+            {isPro && (
             <div style={{...cardT, padding: isMobile ? "10px 12px" : "14px 18px", marginTop:12}}>
               <div style={sectionTitleT}>Reports</div>
               <div style={{ display:"flex", alignItems:"center", gap:4, marginBottom:8 }}>
@@ -8792,6 +8821,7 @@ export default function App() {
                 }}>TDA Report</button>
               </div>
             </div>
+            )}
 
             {/* Danger Zone */}
             {isOwner && (

@@ -17,7 +17,7 @@ const TOPICS = [
       "Hit New ticket, pick the fields you're treating, and add each chemical in the mix.",
       "Fill in the tank: size, gallons per acre, pressure. BoomLog works out loads, the amount of each product per tank, and a start time for every field.",
       "Save it. The ticket sits in the list as a record you can reopen, print or export.",
-      "Flip the queue switch to send it to the cab, where the applicator picks it up on their phone.",
+      "Pro: flip the queue switch to send it to the cab, where the applicator picks it up on their phone. On the free plan, enter each field's application date and time on the ticket itself.",
     ],
     notes: [
       "Search the list by field or by chemical to pull up what you sprayed where.",
@@ -44,7 +44,7 @@ const TOPICS = [
     key: "cab",
     views: ["applicator"],
     title: "The cab",
-    blurb: "What the applicator sees on a phone. Only queued tickets show up, newest first.",
+    blurb: "What the applicator sees on a phone (Pro). Only queued tickets show up, newest first.",
     steps: [
       "Tap a ticket to open the job: the mix sheet, the field list in spray order, and a map.",
       "Work down the fields, marking each one done as you finish it. Times are stamped as you go.",
@@ -120,10 +120,10 @@ const TOPICS = [
     title: "Account and sharing",
     blurb: "Your farm's settings, who's in it, and the two ways records leave BoomLog.",
     steps: [
-      "Members: invite by email and pick a role. Owner sets everything up, Member writes tickets, Applicator only sees the cab queue, Viewer only reads.",
-      "Re-entry posting: generate a link, print the QR poster, and hang it at the gate. Anyone who scans it sees which fields are under REI right now — no login.",
-      "Reports: export your application records as a CSV, or as a TDA-format report for a date range.",
-      "Sheets export: creates a token for the Apps Script in your spreadsheet. Revoke it here and the sheet stops pulling immediately.",
+      "Members (Pro): invite by email and pick a role. Owner sets everything up, Member writes tickets, Applicator only sees the cab queue, Viewer only reads.",
+      "Re-entry posting (Pro): generate a link, print the QR poster, and hang it at the gate. Anyone who scans it sees which fields are under REI right now — no login.",
+      "Reports (Pro): export your application records as a CSV, or as a TDA-format report for a date range.",
+      "Sheets export (Pro): creates a token for the Apps Script in your spreadsheet. Revoke it here and the sheet stops pulling immediately.",
     ],
     notes: [
       "An invite doesn't send an email yet. Tell the person you invited to sign up with that exact address — they'll land in your farm.",

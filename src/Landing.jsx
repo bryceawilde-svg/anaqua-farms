@@ -4,24 +4,24 @@
 
 
 const FEATURES = [
-  ["🧮", "Tickets that do the math",
+  ["🧮", "Tickets that do the math", false,
     "Pick fields and products. BoomLog works out loads, the amount of each product per tank, and a start time for every field, and pulls wind and temperature onto the ticket."],
-  ["📶", "Works in the cab with no signal",
+  ["📶", "Works in the cab with no signal", true,
     "The applicator gets the queued jobs, the mix sheet and a field list to check off. It keeps working with no signal and syncs when it comes back."],
-  ["📋", "A record for every field",
-    "Each finished job becomes an application record: what went on, how much, who applied it and when. Reports export in the Texas TDA format."],
-  ["🗺️", "Bring the fields you already have",
+  ["📋", "A record for every field", false,
+    "Each finished job becomes an application record: what went on, how much, who applied it and when. On Pro, reports export in the Texas TDA format."],
+  ["🗺️", "Bring the fields you already have", false,
     "Import shapefiles from FarmMobile, Climate, Granular or an FSA office, or a CSV with any column names. Boundaries and acres come across together."],
-  ["🚧", "REI posting at the gate",
+  ["🚧", "REI posting at the gate", true,
     "Print a QR poster for the field gate. Anyone can scan it to see which fields are under a restricted-entry interval right now, with no login."],
-  ["👥", "One farm, the whole crew",
+  ["👥", "One farm, the whole crew", true,
     "Invite licensed applicators and operators. Each farm's records are kept separate from every other farm's."],
 ];
 
 const STEPS = [
   ["Set up the farm", "A short wizard: location, units, crops, first sprayer and applicator."],
   ["Add fields and chemicals", "Import boundaries; enter products off the label."],
-  ["Write a ticket", "Send it to the cab, spray, and the record files itself."],
+  ["Write a ticket", "Spray it, and record when each field was done. On Pro, send it to the cab and it files itself."],
 ];
 
 export default function Landing({ theme, isMobile, onStart }) {
@@ -81,9 +81,12 @@ export default function Landing({ theme, isMobile, onStart }) {
       <div style={{ ...wrap, padding: isMobile ? "44px 18px 8px" : "72px 32px 16px" }}>
         <h2 style={h2}>Everything a spray record needs, nothing it doesn't</h2>
         <div style={{ display: "grid", gridTemplateColumns: isMobile ? "1fr" : "repeat(3, 1fr)", gap: 16, marginTop: 26 }}>
-          {FEATURES.map(([icon, title, body]) => (
+          {FEATURES.map(([icon, title, pro, body]) => (
             <div key={title} style={{ background: theme.card, border: `1px solid ${theme.line}`, borderRadius: 18, padding: "22px 22px 20px" }}>
-              <div style={{ fontSize: 26 }} aria-hidden="true">{icon}</div>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
+                <div style={{ fontSize: 26 }} aria-hidden="true">{icon}</div>
+                {pro && <span style={{ background: theme.tintGreen, color: theme.onGreen, borderRadius: 99, padding: "3px 10px", fontSize: 11.5, fontWeight: 800 }}>Pro</span>}
+              </div>
               <div style={{ fontWeight: 800, fontSize: 17, marginTop: 10 }}>{title}</div>
               <div style={{ fontSize: 14.5, color: theme.ink2, lineHeight: 1.6, marginTop: 6 }}>{body}</div>
             </div>
@@ -113,10 +116,10 @@ export default function Landing({ theme, isMobile, onStart }) {
         <h2 style={h2}>Pricing</h2>
         <div style={{ display: "grid", gridTemplateColumns: isMobile ? "1fr" : "1fr 1fr", gap: 16, marginTop: 26, maxWidth: 860 }}>
           <PlanCard theme={theme} name="Basic" price="Free"
-            points={["Unlimited tickets, fields and chemicals", "The cab app, offline", "Application records and TDA reports", "REI gate posting", "Your whole crew"]} />
+            points={["Unlimited tickets, fields and chemicals", "Tank-mix, load and timing math", "Field import from shapefiles and CSV", "An application record for every field", "Scouting and field maps", "Print any ticket"]} />
           <PlanCard theme={theme} name="Pro" price="Contact us" highlight
-            note="AI tools for the office. Contact us to turn Pro on for your farm."
-            points={["Everything in Basic", "Scan a product label into the chemical library", "Tank-mix compatibility and crop-safety checks", "Adjuvant suggestions", "Ask questions about your tickets and fields"]} />
+            note="Contact us to turn Pro on for your farm."
+            points={["Everything in Basic", "The cab app: queue jobs to the applicator's phone, offline", "Your whole crew, each on their own login", "CSV, TDA reports and Google Sheets export", "REI gate posting with a QR poster", "AI tools: label scanning, tank-mix and crop-safety checks, adjuvant suggestions, advisor chat"]} />
         </div>
         <div style={{ marginTop: 28 }}>
           <button onClick={() => onStart("signup")} style={primaryBtn}>Start free</button>
