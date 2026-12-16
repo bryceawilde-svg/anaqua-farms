@@ -3519,6 +3519,10 @@ export default function App() {
   const [editChemDraft,   setEditChemDraft]   = useState({});
   const [addChemOpen,     setAddChemOpen]     = useState(false);
   const [cabScoutOpen,    setCabScoutOpen]    = useState(false);  // "Log scouting" from the cab
+  // The + button's page has a Ticket / Scouting switch at the top; it starts on Ticket each time.
+  const [newMode,         setNewMode]         = useState("ticket");
+  useEffect(() => { if (view !== "form") setNewMode("ticket"); }, [view]);
+  const scoutMode = view === "form" && !editingId && newMode === "scout";
 
   const findChemDup = (name, epa) => {
     const n = name?.trim().toLowerCase();
@@ -4056,7 +4060,8 @@ export default function App() {
     setView("log");
   };
   const cancelForm = () => { setForm(blank()); setEditingId(null); setManualTank(false); setManualGpa(false); setAcresOverride(""); setShowAcresInput(false); setView("log"); };
-  const deskPage = view === "form" ? [editingId ? "Edit Ticket" : "New Ticket",
+  const deskPage = scoutMode ? ["Log Scouting", "Field observation · pest and pressure"]
+    : view === "form" ? [editingId ? "Edit Ticket" : "New Ticket",
         editingId ? `Editing · No. ${String(tickets.find(t => t.id === editingId)?.ticketNumber || "").padStart(3, "0")}` : `Draft · No. ${nextTicketNo}`]
     : view === "log" ? ["Tickets", `${currentOrg?.name || "Your farm"} · ${tickets.length} record${tickets.length !== 1 ? "s" : ""}`]
     : view === "scouting" ? ["Scouting", "Open problems by field — crossed off when the field is sprayed for them"]
@@ -4095,7 +4100,8 @@ export default function App() {
           ) : (
           <div>
             <div style={{ fontSize:23, fontWeight:800, letterSpacing:"-0.01em" }}>
-              {view === "form" ? (editingId ? "Edit Ticket" : "New Ticket")
+              {scoutMode ? "Log Scouting"
+                : view === "form" ? (editingId ? "Edit Ticket" : "New Ticket")
                 : view === "log" ? "Tickets"
                 : view === "scouting" ? "Scouting"
                 : view === "applicator" ? "Cab"
@@ -4105,7 +4111,8 @@ export default function App() {
                 : "BoomLog"}
             </div>
             <div style={{ fontSize:12, color: theme.headerSub, marginTop:1 }}>
-              {view === "form"
+              {scoutMode ? "Field observation"
+                : view === "form"
                 ? (editingId
                     ? `Editing · No. ${String(tickets.find(t=>t.id===editingId)?.ticketNumber || "").padStart(3,"0")}`
                     : `Draft · No. ${String((Math.max(0, ...tickets.map(t=>t.ticketNumber||0)) + 1)).padStart(3,"0")}`)
@@ -4341,8 +4348,28 @@ export default function App() {
           />
         )}
 
+        {/* ══ NEW: Ticket / Scouting switch ══════════════════════════════════════ */}
+        {view === "form" && !editingId && (
+          <div style={{ display:"flex", background: theme.fill, borderRadius:13, padding:4, gap:4, marginBottom: isMobile ? 10 : 16, maxWidth: isMobile ? undefined : 360, border:`1px solid ${theme.line}` }}>
+            {[["ticket","Spray ticket"],["scout","Scouting"]].map(([m,l]) => {
+              const on = newMode === m;
+              return (
+                <button key={m} type="button" onClick={() => setNewMode(m)} style={{
+                  flex:1, padding: isMobile ? "11px 0" : "9px 0", borderRadius:10, border:"none", cursor:"pointer", fontFamily:"inherit",
+                  fontSize:14, fontWeight:800, background: on ? theme.card : "transparent", color: on ? theme.ink : theme.mut,
+                  boxShadow: on ? "0 1px 5px rgba(0,0,0,0.18)" : "none",
+                }}>{l}</button>
+              );
+            })}
+          </div>
+        )}
+        {scoutMode && (
+          <ScoutingForm inline fields={fieldLibrary} pests={pestLibrary} orgId={currentOrg?.id} theme={theme} isMobile={isMobile}
+            styles={{ cardT, inp, sel, labelT, softBtnT, addBtnT }} showToast={showToast} onClose={cancelForm} />
+        )}
+
         {/* ══ NEW TICKET ══════════════════════════════════════════════════════════ */}
-        {view === "form" && (
+        {view === "form" && !scoutMode && (
           <div>
             <div style={formTwoCol ? { display:"grid", gridTemplateColumns:"minmax(0,1fr) minmax(330px,390px)", gap:20, alignItems:"start" } : undefined}>
             <div>
@@ -8945,7 +8972,7 @@ export default function App() {
           <div style={{ flex:1, display:"flex", justifyContent:"center" }}>
             <button
               onClick={() => { setForm(blank()); setEditingId(null); setView("form"); }}
-              title="New Ticket"
+              title="New ticket or scouting"
               style={{
                 marginTop:-22, width:58, height:58, borderRadius:20,
                 background: theme.header, border:`4px solid ${theme.card}`, color:"#fff",
