@@ -70,3 +70,7 @@ DROP TRIGGER IF EXISTS drift_hazards_stamp_insert ON public.drift_hazards;
 CREATE TRIGGER drift_hazards_stamp_insert
   BEFORE INSERT ON public.drift_hazards
   FOR EACH ROW EXECUTE FUNCTION public.drift_hazards_stamp_insert();
+
+-- A ticket split off for drift waits for one of these winds (shown on the tickets page
+-- and in the cab). Empty for ordinary tickets.
+ALTER TABLE public.tickets ADD COLUMN IF NOT EXISTS wait_winds text[] NOT NULL DEFAULT '{}';

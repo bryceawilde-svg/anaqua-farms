@@ -6,7 +6,7 @@ import FieldMapPicker from "./FieldMapPicker";
 import FieldFilter from "./FieldFilter";
 import { AttachmentPicker, AttachmentStrip } from "./Attachments";
 import { attachmentList } from "./utils/attachments";
-import { avoidWinds, hazardsAtRiskFor, hazardLine } from "./utils/drift";
+import { avoidWinds, hazardLine, splitByWind, groupByWind, windList } from "./utils/drift";
 import { DriftEditor, DriftBadge } from "./DriftRisks";
 import { EMPTY_FIELD_FILTERS, makeFieldFilter, countFieldFilters, lastSprayedByField, sprayedDaysAgo, lastProductByField, daysAgo } from "./fieldFilters";
 import BoundaryAssignMap from "./BoundaryAssignMap";
@@ -1866,6 +1866,7 @@ function normalizeTicket(tk) {
     team_view:                tk.team_view                  ?? false,
     queue_status:             effectiveQueueStatus(tk),
     attachments:              attachmentList(tk.attachments),
+    waitWinds:                tk.wait_winds                 || tk.waitWinds                 || [],
     totalAcres:               tk.total_acres                || tk.totalAcres                || "0",
     fullLoads:                tk.full_loads                 || tk.fullLoads                 || "—",
     partialAcres:             tk.partial_acres              || tk.partialAcres              || null,
@@ -2112,10 +2113,13 @@ export default function App() {
     nonLicensedApplicant: "",
     notes: "",
     attachments: [],
+    waitWinds: [],   // set when fields were split off for drift: the winds this ticket waits for
     chemRows: [],
     };
   };
   const [form,        setForm]        = useState(blank());
+  // Held fields split off for drift, each group saved as its own ticket after this one.
+  const [pendingSplits, setPendingSplits] = useState([]);
   const [fieldSearch,     setFieldSearch]     = useState("");
   const [fieldCropFilter, setFieldCropFilter] = useState("");
   const [showDrop,    setShowDrop]    = useState(false);
@@ -2966,6 +2970,7 @@ export default function App() {
       field_schedule:             t.fieldSchedule,
       queue_status:               t.queue_status,
       attachments:                t.attachments || [],
+      wait_winds:                 t.waitWinds || [],
     });
 
     // The phone sometimes never hears back even though the save went through, which left
@@ -3018,6 +3023,18 @@ export default function App() {
     showToast(`Ticket #${String(assignedTicketNumber || "").padStart(3, "0")} ${isEdit ? "updated" : "saved"}`, "success");
 
     rememberLastUsed(finalTicket);
+    // Drift split: open the next group of held fields as a new ticket with the same mix.
+    if (pendingSplits.length) {
+      const [next, ...rest] = pendingSplits;
+      // eslint-disable-next-line no-unused-vars
+      const { id: _i, ticketNumber: _n, ticket_number: _tn, fieldSchedule: _fs, field_schedule: _fs2, queue_status: _q, team_view: _tv, ...base } = form;
+      setForm({ ...base, selectedFields: next.fields, waitWinds: next.winds });
+      setPendingSplits(rest);
+      setEditingId(null);
+      setAcresOverride(""); setShowAcresInput(false);
+      showToast(`Ticket #${String(assignedTicketNumber || "").padStart(3, "0")} saved. Now save the held fields: waiting for a ${windList(next.winds) || "better"} wind.`, "success");
+      return assignedTicketNumber;
+    }
     setForm(blank());
     setManualTank(false);
     setManualGpa(false);
@@ -4116,7 +4133,7 @@ export default function App() {
     setEditingId(null);
     setView("form");
   };
-  const newTicket = () => { setForm(blank()); setEditingId(null); setView("form"); };
+  const newTicket = () => { setForm(blank()); setEditingId(null); setPendingSplits([]); setView("form"); };
   const deleteEditingTicket = async () => {
     if (!window.confirm("Delete this ticket? This cannot be undone.")) return;
     const { error } = await supabase.from("tickets").delete().eq("id", editingId);
@@ -4125,7 +4142,7 @@ export default function App() {
     setForm(blank()); setEditingId(null); setManualTank(false);
     setView("log");
   };
-  const cancelForm = () => { setForm(blank()); setEditingId(null); setManualTank(false); setManualGpa(false); setAcresOverride(""); setShowAcresInput(false); setView("log"); };
+  const cancelForm = () => { setForm(blank()); setEditingId(null); setPendingSplits([]); setManualTank(false); setManualGpa(false); setAcresOverride(""); setShowAcresInput(false); setView("log"); };
   const deskPage = scoutMode ? ["Log Scouting", "Field observation · pest and pressure"]
     : view === "form" ? [editingId ? "Edit Ticket" : "New Ticket",
         editingId ? `Editing · No. ${String(tickets.find(t => t.id === editingId)?.ticketNumber || "").padStart(3, "0")}` : `Draft · No. ${nextTicketNo}`]
@@ -4750,29 +4767,87 @@ export default function App() {
                   </div>
                 )}
 
-                {/* Drift risks beside the chosen fields, flagged when the ticket's wind blows toward one */}
+                {/* Drift risks beside the chosen fields. Fields the ticket's wind blows toward a risk from
+                    are held, grouped by a wind they share, and can be split off to their own tickets. */}
                 {(() => {
+                  const mix = (form.chemRows || []).filter(r => r.chemId).map(r => chemicals.find(c => c.id === r.chemId)).filter(Boolean);
+                  const waiting = (form.waitWinds || []).length > 0;
                   const rows = form.selectedFields
                     .map(sf => ({ f: sf, hz: driftHazards.filter(h => h.field_id === sf.id) }))
                     .filter(r => r.hz.length);
-                  if (!rows.length) return null;
-                  // The mix so far: a neighbor crop tolerant of it is no worry; one that isn't is named.
-                  const mix = (form.chemRows || []).filter(r => r.chemId).map(r => chemicals.find(c => c.id === r.chemId)).filter(Boolean);
-                  const anyRisk = rows.some(r => hazardsAtRiskFor(r.hz, form.windDir, mix).length);
+                  if (!rows.length && !waiting && !pendingSplits.length) return null;
+                  const { ok, hold } = splitByWind(form.selectedFields, driftHazards, form.windDir, mix);
+                  const groups = groupByWind(hold);
+                  const acres = (fs) => fs.reduce((sum, f) => sum + (parseFloat(f.acres) || 0), 0).toFixed(0);
+                  const canSplit = hold.length > 0 && !waiting && (ok.length > 0 || groups.length > 1);
+                  const split = () => {
+                    const toTicket = (g) => ({ fields: g.items.map(x => x.field), winds: g.winds });
+                    if (ok.length) {
+                      setForm(f => ({ ...f, selectedFields: ok, waitWinds: [] }));
+                      setPendingSplits(groups.map(toTicket));
+                    } else {
+                      setForm(f => ({ ...f, selectedFields: toTicket(groups[0]).fields, waitWinds: groups[0].winds }));
+                      setPendingSplits(groups.slice(1).map(toTicket));
+                    }
+                    setAcresOverride(""); setShowAcresInput(false);
+                  };
                   return (
-                    <div style={{ background: anyRisk ? theme.tintRed || theme.tintAmber : theme.tintAmber, border:`1px solid ${anyRisk ? theme.red : theme.amber}`,
-                      borderRadius:11, padding:"9px 11px", marginBottom:10, fontSize:12.5, color: theme.ink }}>
-                      <div style={{ fontWeight:800, color: anyRisk ? theme.red : theme.amber, marginBottom:4 }}>
-                        {anyRisk ? `⚠ ${form.windDir} wind blows toward a drift risk` : "Drift risks next to these fields"}
-                      </div>
-                      {rows.map(({ f, hz }) => {
-                        const risk = hazardsAtRiskFor(hz, form.windDir, mix);
-                        return (
-                          <div key={f.id} style={{ marginTop:2, color: risk.length ? theme.red : theme.ink2, fontWeight: risk.length ? 700 : 500 }}>
-                            {f.name}: {hz.map(h => hazardLine(h, mix)).join(", ")} · no {avoidWinds(hz).join("/")} wind
+                    <div style={{ display:"flex", flexDirection:"column", gap:7, marginBottom:10, fontSize:12.5, color: theme.ink }}>
+                      {waiting && (
+                        <div style={{ background: theme.tintAmber, border:`1px solid ${theme.amber}`, borderRadius:11, padding:"9px 11px", display:"flex", alignItems:"center", gap:8 }}>
+                          <span style={{ flex:1, fontWeight:800, color: theme.amber }}>⏸ Split for drift · waiting for a {windList(form.waitWinds)} wind</span>
+                          <button type="button" onClick={() => set("waitWinds", [])} title="Clear: no longer waiting"
+                            style={{ background:"none", border:"none", color: theme.mut, fontSize:18, lineHeight:1, cursor:"pointer", padding:2 }}>×</button>
+                        </div>
+                      )}
+                      {rows.length > 0 && hold.length === 0 && (
+                        <div style={{ background: theme.tintAmber, border:`1px solid ${theme.amber}`, borderRadius:11, padding:"9px 11px" }}>
+                          <div style={{ fontWeight:800, color: theme.amber, marginBottom:4 }}>Drift risks next to these fields · all OK in a {form.windDir} wind</div>
+                          {rows.map(({ f, hz }) => (
+                            <div key={f.id} style={{ marginTop:2, color: theme.ink2 }}>{f.name}: {hz.map(h => hazardLine(h, mix)).join(", ")} · no {avoidWinds(hz).join("/")} wind</div>
+                          ))}
+                        </div>
+                      )}
+                      {hold.length > 0 && (<>
+                        {ok.length > 0 && (
+                          <div style={{ background: theme.tintGreen, border:`1px solid ${theme.green}`, borderRadius:11, padding:"9px 11px" }}>
+                            <div style={{ fontWeight:800, color: theme.onGreen }}>✓ OK with a {form.windDir} wind · {ok.length} field{ok.length > 1 ? "s" : ""}, {acres(ok)} ac</div>
+                            <div style={{ color: theme.ink2, marginTop:2 }}>{ok.map(f => f.name).join(", ")}</div>
                           </div>
-                        );
-                      })}
+                        )}
+                        <div style={{ background: theme.tintRed, border:`1px solid ${theme.red}`, borderRadius:11, padding:"9px 11px" }}>
+                          <div style={{ fontWeight:800, color: theme.red }}>✋ {form.windDir} wind blows toward a drift risk · {hold.length} field{hold.length > 1 ? "s" : ""}, {acres(hold.map(h => h.field))} ac</div>
+                          {groups.map((g, gi) => (
+                            <div key={gi} style={{ marginTop:6 }}>
+                              {groups.length > 1 || ok.length > 0 ? (
+                                <div style={{ fontWeight:800 }}>{g.winds.length ? `Spray on a ${windList(g.winds)} wind` : "No wind works with this mix"}</div>
+                              ) : null}
+                              {g.items.map(({ field, risk, good }) => (
+                                <div key={field.id} style={{ color: theme.ink2, marginTop:1 }}>
+                                  <b style={{ color: theme.ink }}>{field.name}</b> · {risk.map(h => hazardLine(h, mix)).join(", ")} · OK on {windList(good) || "no wind"}
+                                </div>
+                              ))}
+                            </div>
+                          ))}
+                        </div>
+                        {canSplit && (
+                          <button type="button" onClick={split}
+                            style={{ padding:"11px 14px", borderRadius:11, border:"none", background: theme.header || theme.green, color:"#fff", fontWeight:800, fontSize:13.5, cursor:"pointer", fontFamily:"inherit" }}>
+                            Move held fields to {groups.length + (ok.length ? 0 : -1) > 1 ? `${groups.length + (ok.length ? 0 : -1)} new tickets` : "a new ticket"}
+                          </button>
+                        )}
+                      </>)}
+                      {pendingSplits.length > 0 && (
+                        <div style={{ background: theme.tintBlue, color: theme.blue, borderRadius:11, padding:"9px 11px", fontWeight:700 }}>
+                          After you save, {pendingSplits.length === 1 ? "a ticket" : `${pendingSplits.length} tickets`} for the held fields will open with the same mix
+                          ({pendingSplits.map(p => `${p.fields.length} field${p.fields.length > 1 ? "s" : ""}, ${windList(p.winds) || "no"} wind`).join("; ")}).
+                          <button type="button" onClick={() => {
+                              setForm(f => ({ ...f, selectedFields: [...f.selectedFields, ...pendingSplits.flatMap(p => p.fields)], waitWinds: [] }));
+                              setPendingSplits([]);
+                            }}
+                            style={{ marginLeft:6, background:"none", border:"none", color: theme.blue, textDecoration:"underline", fontWeight:800, cursor:"pointer", fontFamily:"inherit", fontSize:12.5, padding:0 }}>Undo split</button>
+                        </div>
+                      )}
                     </div>
                   );
                 })()}
@@ -5600,6 +5675,8 @@ export default function App() {
               const sched      = t.fieldSchedule || [];
               const anyDate    = sched.some(fs => fs.actualDateEnd);
               const allDates   = sched.length > 0 && sched.every(fs => fs.actualDateEnd);
+              // Split off for drift and not done yet: the winds it's waiting for.
+              const waitingFor = !allDates && (t.waitWinds || []).length ? windList(t.waitWinds) : "";
               const statusPill = allDates
                 ? { label:"Completed",   bg: theme.tintGreen, color: theme.onGreen }
                 : anyDate
@@ -5648,6 +5725,9 @@ export default function App() {
                         <div style={{ fontSize:11.5, color: theme.mut, marginTop:1, whiteSpace:"nowrap", overflow:"hidden", textOverflow:"ellipsis" }}>
                           {t.selectedFields?.map(f=>f.name).join(", ") || "No fields"}
                         </div>
+                        {waitingFor && (
+                          <div style={{ fontSize:11.5, fontWeight:800, color: theme.amber, marginTop:2 }}>⏸ Waiting for a {waitingFor} wind</div>
+                        )}
                       </div>
                       <div style={{ flexShrink:0, display:"flex", flexDirection:"column", alignItems:"flex-end", gap:4, minWidth:70 }}>
                         <div style={{ fontFamily:"'Space Grotesk',monospace", fontSize:13, fontWeight:700, color: theme.ink }}>
@@ -5686,6 +5766,8 @@ export default function App() {
                     <span style={{ display:"flex", alignItems:"center", gap:5, minWidth:0 }}>
                       {statusPill
                         ? <span style={{ background: statusPill.bg, color: statusPill.color, borderRadius:7, padding:"3px 8px", fontSize:11, fontWeight:700, whiteSpace:"nowrap" }}>{statusPill.label}</span>
+                        : waitingFor
+                        ? <span title={`Split for drift: waiting for a ${waitingFor} wind`} style={{ background: theme.tintAmber, color: theme.amber, borderRadius:7, padding:"3px 8px", fontSize:11, fontWeight:800, whiteSpace:"nowrap", overflow:"hidden", textOverflow:"ellipsis" }}>⏸ {t.waitWinds.join("/")} wind</span>
                         : <span style={{ background: theme.fill, color: theme.mut, borderRadius:7, padding:"3px 8px", fontSize:11, fontWeight:700, whiteSpace:"nowrap" }}>Planned</span>}
                     </span>
                     <span style={{ display:"flex", justifyContent:"flex-end" }}>

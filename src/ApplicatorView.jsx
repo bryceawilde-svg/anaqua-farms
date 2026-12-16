@@ -4,7 +4,7 @@ import ApplicatorMapView from "./ApplicatorMapView";
 import TargetZoneBadge, { isTargetZone } from "./TargetZoneBadge";
 import { AttachmentStrip } from "./Attachments";
 import { attachmentList } from "./utils/attachments";
-import { avoidWinds, hazardsAtRiskFor, hazardLine } from "./utils/drift";
+import { avoidWinds, hazardsAtRiskFor, hazardLine, windList } from "./utils/drift";
 
 function fmtDate(d) {
   if (!d) return "";
@@ -195,6 +195,9 @@ export default function ApplicatorView({ tickets, fieldLibrary, onSaveFieldSched
                     )}
                   </div>
                   <div style={{ fontSize:12.5, color: t_.mut, marginBottom:11, whiteSpace:"nowrap", overflow:"hidden", textOverflow:"ellipsis" }}>{mixStr}</div>
+                  {(t.waitWinds || []).length > 0 && (
+                    <div style={{ fontSize:12.5, fontWeight:800, color: t_.amber, marginTop:-6, marginBottom:10 }}>⏸ Split for drift · waiting for a {windList(t.waitWinds)} wind</div>
+                  )}
                   <div style={{ display:"flex", alignItems:"center", gap:10 }}>
                     <div style={{ flex:1, height:7, background: t_.fill2, borderRadius:999, overflow:"hidden" }}>
                       <div style={{ height:"100%", width: `${total ? Math.round(doneCount/total*100) : 0}%`, background: t_.green, borderRadius:999 }} />
