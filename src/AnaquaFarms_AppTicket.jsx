@@ -2611,13 +2611,27 @@ export default function App() {
 
   const set = (k, v) => setForm(f => ({ ...f, [k]: v }));
 
+  // Crop Season Status ties the field picker to what is actually in the ground: a crop
+  // marked Pre-Season or Post-Harvest isn't planted, so its fields count as fallow.
+  const fallowCrop = [...orgCrops, ...fieldLibrary.map(f => f.crop)].find(c => /^fallow$/i.test(c || "")) || "Fallow";
+  const isFallowCrop = (c) => /^fallow$/i.test(c || "");
+  const isOffSeason  = (c) => !!c && !isFallowCrop(c) && (cropSeasons[c] || "in_season") !== "in_season";
+  const offSeasonCrops = [...new Set(fieldLibrary.map(f => f.crop).filter(isOffSeason))];
+  const siteForField = (field) => !field.crop ? "" : isOffSeason(field.crop) ? fallowCrop : field.crop;
+  const fieldMatchesSite = (field, site) => !!site && (isFallowCrop(site)
+    ? (isFallowCrop(field.crop) || isOffSeason(field.crop))
+    : field.crop === site);
+  const SEASON_LABEL = { pre_season: "pre-season", post_harvest: "post-harvest" };
+
   const addField    = (field) => {
     if (form.selectedFields.find(f => f.id === field.id)) return;
-    // Picking a field before a crop fills the crop in from the field's library tag.
+    // Picking a field before a crop fills the crop in from the field's library tag,
+    // or Fallow when that crop is out of season.
+    const site = siteForField(field);
     setForm(f => ({
       ...f,
       selectedFields: [...f.selectedFields, field],
-      ...(!f.crop && field.crop ? { crop: field.crop } : {}),
+      ...(!f.crop && site ? { crop: site } : {}),
     }));
     setFieldSearch("");
   };
@@ -3676,7 +3690,7 @@ export default function App() {
   const filteredFields = fieldLibrary.filter(f =>
     f.name.toLowerCase().includes(fieldSearch.toLowerCase()) &&
     !form.selectedFields.find(s => s.id === f.id)
-  ).sort((a, b) => form.crop ? (b.crop === form.crop) - (a.crop === form.crop) : 0);
+  ).sort((a, b) => fieldMatchesSite(b, form.crop) - fieldMatchesSite(a, form.crop));
 
   // ── Render ─────────────────────────────────────────────────────────────────────
   // Entry screens (loading, sign in, create org). Phones: a green hero with the form
@@ -4659,6 +4673,7 @@ export default function App() {
                       onAdd={addField}
                       onRemove={removeField}
                       cropFilter={form.crop}
+                      offSeasonCrops={offSeasonCrops}
                     />
                     {form.selectedFields.length > 0 && (
                       <div style={{ display:"flex", flexWrap:"wrap", gap:2, marginTop:6 }}>
@@ -4714,7 +4729,7 @@ export default function App() {
                             onMouseEnter={e => e.currentTarget.style.background = theme.fill}
                             onMouseLeave={e => e.currentTarget.style.background="transparent"}
                           >
-                            <span>{f.name}{f.crop && <span style={{ color: f.crop === form.crop ? theme.onGreen : theme.mut, fontSize:12, fontWeight: f.crop === form.crop ? 700 : 400, marginLeft:6 }}>{f.crop}</span>}</span>
+                            <span>{f.name}{f.crop && <span style={{ color: fieldMatchesSite(f, form.crop) ? theme.onGreen : theme.mut, fontSize:12, fontWeight: fieldMatchesSite(f, form.crop) ? 700 : 400, marginLeft:6 }}>{f.crop}{isOffSeason(f.crop) ? ` · ${SEASON_LABEL[cropSeasons[f.crop]] || "off season"}` : ""}</span>}</span>
                             <span style={{ color: theme.onGreen, fontWeight:700, fontSize:12, fontFamily:"'Space Grotesk',monospace" }}>{fmtAcresShort(f.acres, isMetric)}</span>
                           </div>
                         ))}

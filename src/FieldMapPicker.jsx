@@ -11,22 +11,30 @@ const CROP_COLORS = {
 const DEFAULT_COLOR = "#FF8C00";  // orange for no-crop / unknown
 const OTHER_COLOR   = "#E000E0";  // magenta for fields outside the selected crop
 
-const matchesCrop = (field, cropFilter) => !cropFilter || field.crop === cropFilter;
+const isFallow = (c) => /^fallow$/i.test(c || "");
 
-function fillColor(field, cropFilter) {
-  if (!matchesCrop(field, cropFilter)) return OTHER_COLOR;
+// A Fallow ticket matches fallow fields and fields whose crop is out of season
+// (Pre-Season / Post-Harvest in Crop Season Status); they keep their crop color.
+const matchesCrop = (field, cropFilter, offSeason = []) => {
+  if (!cropFilter) return true;
+  if (isFallow(cropFilter)) return isFallow(field.crop) || offSeason.includes(field.crop);
+  return field.crop === cropFilter;
+};
+
+function fillColor(field, cropFilter, offSeason) {
+  if (!matchesCrop(field, cropFilter, offSeason)) return OTHER_COLOR;
   return CROP_COLORS[field.crop] || DEFAULT_COLOR;
 }
 
-function styleFor(field, cropFilter, selected) {
-  const c = fillColor(field, cropFilter);
+function styleFor(field, cropFilter, selected, offSeason) {
+  const c = fillColor(field, cropFilter, offSeason);
   return selected
     ? { color: "#fff",  weight: 3,   fillColor: c, fillOpacity: 0.72, opacity: 1 }
-    : { color: c,       weight: 2,   fillColor: c, fillOpacity: matchesCrop(field, cropFilter) ? 0.38 : 0.25, opacity: 1 };
+    : { color: c,       weight: 2,   fillColor: c, fillOpacity: matchesCrop(field, cropFilter, offSeason) ? 0.38 : 0.25, opacity: 1 };
 }
 
-function hoverStyle(field, cropFilter) {
-  const c = fillColor(field, cropFilter);
+function hoverStyle(field, cropFilter, offSeason) {
+  const c = fillColor(field, cropFilter, offSeason);
   return   { color: "#fff",  weight: 2.5, fillColor: c, fillOpacity: 0.58, opacity: 1 };
 }
 
@@ -39,14 +47,15 @@ function fitVisible(map, entries) {
   map.fitBounds(merged, { padding: [20, 20] });
 }
 
-export default function FieldMapPicker({ fields, selectedFields, onAdd, onRemove, cropFilter }) {
+export default function FieldMapPicker({ fields, selectedFields, onAdd, onRemove, cropFilter, offSeasonCrops = [] }) {
+  const offKey = offSeasonCrops.join("|");
   const containerRef = useRef(null);
   const mapRef       = useRef(null);
   // id (number) → { layer, field }
   const layersRef    = useRef({});
   // Keeps click handlers and filter current without rebuilding layers
-  const stateRef     = useRef({ selectedFields, onAdd, onRemove, cropFilter });
-  useEffect(() => { stateRef.current = { selectedFields, onAdd, onRemove, cropFilter }; });
+  const stateRef     = useRef({ selectedFields, onAdd, onRemove, cropFilter, offSeasonCrops });
+  useEffect(() => { stateRef.current = { selectedFields, onAdd, onRemove, cropFilter, offSeasonCrops }; });
 
   // Init map once on mount
   useEffect(() => {
@@ -78,7 +87,7 @@ export default function FieldMapPicker({ fields, selectedFields, onAdd, onRemove
         try { gj = JSON.parse(field.boundary_geojson); } catch { return; }
 
         const isSelected = () => stateRef.current.selectedFields.some(sf => sf.id === field.id);
-        const currentStyle = () => styleFor(field, stateRef.current.cropFilter, isSelected());
+        const currentStyle = () => styleFor(field, stateRef.current.cropFilter, isSelected(), stateRef.current.offSeasonCrops);
 
         const layer = L.geoJSON(gj, { style: currentStyle() });
 
@@ -88,7 +97,7 @@ export default function FieldMapPicker({ fields, selectedFields, onAdd, onRemove
           else              stateRef.current.onAdd(field);
         });
         layer.on("mouseover", () => {
-          if (!isSelected()) layer.setStyle(hoverStyle(field, stateRef.current.cropFilter));
+          if (!isSelected()) layer.setStyle(hoverStyle(field, stateRef.current.cropFilter, stateRef.current.offSeasonCrops));
         });
         layer.on("mouseout", () => {
           layer.setStyle(currentStyle());
@@ -105,33 +114,35 @@ export default function FieldMapPicker({ fields, selectedFields, onAdd, onRemove
     // Fit to the selected crop's fields, or all fields
     const cf = stateRef.current.cropFilter;
     const all = Object.values(layersRef.current);
-    const matching = all.filter(({ field: f }) => matchesCrop(f, cf));
+    const matching = all.filter(({ field: f }) => matchesCrop(f, cf, stateRef.current.offSeasonCrops));
     fitVisible(map, matching.length ? matching : all);
-  }, [fields]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [fields]);  
 
   // Restyle and re-fit when crop filter changes
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
     const entries = Object.values(layersRef.current);
-    const matching = entries.filter(({ field }) => matchesCrop(field, cropFilter));
+    const matching = entries.filter(({ field }) => matchesCrop(field, cropFilter, offSeasonCrops));
     if (matching.length) fitVisible(map, matching);
-  }, [cropFilter]);
+  }, [cropFilter, offKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Update styles when selection or crop filter changes
   useEffect(() => {
     const selectedIds = new Set(selectedFields.map(f => f.id));
     Object.entries(layersRef.current).forEach(([id, { layer, field }]) => {
-      layer.setStyle(styleFor(field, cropFilter, selectedIds.has(Number(id))));
+      layer.setStyle(styleFor(field, cropFilter, selectedIds.has(Number(id)), offSeasonCrops));
     });
     // Highlighted crop draws above magenta fields so its borders stay visible
     Object.values(layersRef.current).forEach(({ layer, field }) => {
-      if (matchesCrop(field, cropFilter)) layer.bringToFront();
+      if (matchesCrop(field, cropFilter, offSeasonCrops)) layer.bringToFront();
     });
-  }, [selectedFields, cropFilter]);
+  }, [selectedFields, cropFilter, offKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const noGeoCount = fields.filter(f => !f.boundary_geojson).length;
-  const legend = cropFilter
+  const legend = cropFilter && isFallow(cropFilter)
+    ? [...offSeasonCrops.map(c => [`${c} (off season)`, CROP_COLORS[c] || DEFAULT_COLOR]), [cropFilter, DEFAULT_COLOR], ["In-season fields", OTHER_COLOR]]
+    : cropFilter
     ? [[cropFilter, CROP_COLORS[cropFilter] || DEFAULT_COLOR], ["Other fields", OTHER_COLOR]]
     : [...Object.entries(CROP_COLORS), ["Other", DEFAULT_COLOR]];
 
