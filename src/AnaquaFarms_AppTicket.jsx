@@ -2076,6 +2076,10 @@ export default function App() {
   const [fieldCropFilter, setFieldCropFilter] = useState("");
   const [showDrop,    setShowDrop]    = useState(false);
   const [fieldMapView, setFieldMapView] = useState(false);
+  // Off season the library's crop tags no longer match what is in the ground, so the
+  // field picker can show every field instead of only those tagged with the ticket's crop.
+  const [showAllFields, setShowAllFields] = useState(() => localStorage.getItem("fieldsShowAll") === "1");
+  const toggleShowAllFields = (on) => { setShowAllFields(on); localStorage.setItem("fieldsShowAll", on ? "1" : "0"); };
   const [chemSearch,  setChemSearch]  = useState({});   // keyed by chemRow.id
   const [showChemDrop,setShowChemDrop]= useState({});   // keyed by chemRow.id
   const [manualTank,     setManualTank]     = useState(false);
@@ -3669,7 +3673,7 @@ export default function App() {
   const filteredFields = fieldLibrary.filter(f =>
     f.name.toLowerCase().includes(fieldSearch.toLowerCase()) &&
     !form.selectedFields.find(s => s.id === f.id) &&
-    (!form.crop || !f.crop || f.crop === form.crop)
+    (showAllFields || !form.crop || !f.crop || f.crop === form.crop)
   );
 
   // ── Render ─────────────────────────────────────────────────────────────────────
@@ -4566,11 +4570,6 @@ export default function App() {
                 <div style={{ display:"flex", alignItems:"center", justifyContent:"space-between", marginBottom: isMobile ? 4 : 12 }}>
                   <div style={{ display: isMobile ? "none" : "flex", alignItems:"center", gap:8, flexWrap:"wrap" }}>
                     <span style={{ ...sectionTitleT, marginBottom:0 }}>Fields</span>
-                    {form.crop && (
-                      <span style={{ background: theme.tintGreen, color: theme.onGreen, borderRadius:6, padding:"2px 8px", fontSize:11, fontWeight:700 }}>
-                        {form.crop} only
-                      </span>
-                    )}
                     {form.selectedFields.length > 0 && (
                       <span style={{ color: theme.mut, fontSize:12.5 }}>
                         <span style={{ fontWeight:700, color: theme.onGreen, fontFamily:"'Space Grotesk',monospace" }}>{form.selectedFields.length}</span> selected ·{" "}
@@ -4606,6 +4605,23 @@ export default function App() {
                     )}
                   </div>
                 </div>
+
+                {form.crop && (
+                  <div style={{ display:"flex", background: theme.fill, borderRadius:10, padding:3, gap:2, marginBottom:8, width:"fit-content" }}>
+                    {[[false, `${form.crop} fields`], [true, "All fields"]].map(([all, label]) => {
+                      const on = showAllFields === all;
+                      return (
+                        <button key={label} type="button" onClick={() => toggleShowAllFields(all)}
+                          style={{
+                            padding: isMobile ? "7px 14px" : "5px 13px", fontSize:12.5, fontWeight:700, cursor:"pointer", border:"none", borderRadius:8, fontFamily:"inherit",
+                            background: on ? theme.card : "transparent", color: on ? theme.ink : theme.mut,
+                            boxShadow: on ? "0 1px 4px rgba(0,0,0,0.15)" : "none",
+                          }}
+                        >{label}</button>
+                      );
+                    })}
+                  </div>
+                )}
 
                 {/* In list mode, chips go above the input; in map mode they go below the map so the map doesn't jump */}
                 {!fieldMapView && form.selectedFields.length > 0 && !fieldReorderMode && (
@@ -4657,7 +4673,7 @@ export default function App() {
                       selectedFields={form.selectedFields}
                       onAdd={addField}
                       onRemove={removeField}
-                      cropFilter={form.crop}
+                      cropFilter={showAllFields ? "" : form.crop}
                     />
                     {form.selectedFields.length > 0 && (
                       <div style={{ display:"flex", flexWrap:"wrap", gap:2, marginTop:6 }}>
@@ -4713,7 +4729,7 @@ export default function App() {
                             onMouseEnter={e => e.currentTarget.style.background = theme.fill}
                             onMouseLeave={e => e.currentTarget.style.background="transparent"}
                           >
-                            <span>{f.name}</span>
+                            <span>{f.name}{showAllFields && f.crop && <span style={{ color: theme.mut, fontSize:12, marginLeft:6 }}>{f.crop}</span>}</span>
                             <span style={{ color: theme.onGreen, fontWeight:700, fontSize:12, fontFamily:"'Space Grotesk',monospace" }}>{fmtAcresShort(f.acres, isMetric)}</span>
                           </div>
                         ))}
