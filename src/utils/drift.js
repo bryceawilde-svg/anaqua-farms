@@ -104,3 +104,45 @@ export const hazardLine = (h, chems) => {
   const bad = productConflicts(h, chems);
   return bad.length ? `${base} · ${bad.map(b => `${b.name}: not ${b.groups.map(groupLabel).join("/")}-tolerant`).join("; ")}` : base;
 };
+
+// ── Grouping fields by wind ─────────────────────────────────────────────────
+// Winds a field can be sprayed in: none blow toward a risk (crops tolerant of the
+// mix don't count).
+export const goodWinds = (hazards, chems) => DIRS.filter(w => hazardsAtRiskFor(hazards, w, chems).length === 0);
+
+// Split fields into those fine in this wind and those to hold:
+//   { ok: [field], hold: [{ field, risk: [hazard], good: [wind] }] }
+export const splitByWind = (fields, hazards, wind, chems) => {
+  const ok = [], hold = [];
+  for (const f of fields || []) {
+    const hz = (hazards || []).filter(h => h.field_id === f.id);
+    const risk = hazardsAtRiskFor(hz, wind, chems);
+    if (risk.length) hold.push({ field: f, risk, good: goodWinds(hz, chems) });
+    else ok.push(f);
+  }
+  return { ok, hold };
+};
+
+// Group held fields so each group shares at least one good wind:
+//   [{ winds: ["N","W"], items: [held…] }]. Fields with the fewest good winds are
+// placed first, so the tight ones set the group. A field with no good wind at all
+// gets a group of its own with winds [].
+export const groupByWind = (held) => {
+  const groups = [];
+  const sorted = [...(held || [])].sort((a, b) => a.good.length - b.good.length);
+  for (const item of sorted) {
+    if (!item.good.length) { groups.push({ winds: [], items: [item] }); continue; }
+    let best = null, bestShared = [];
+    for (const g of groups) {
+      if (!g.winds.length) continue;
+      const shared = g.winds.filter(w => item.good.includes(w));
+      if (shared.length > bestShared.length) { best = g; bestShared = shared; }
+    }
+    if (best) { best.winds = bestShared; best.items.push(item); }
+    else groups.push({ winds: [...item.good], items: [item] });
+  }
+  return groups;
+};
+
+// "N, NE or W"
+export const windList = (winds) => winds.length <= 1 ? (winds[0] || "") : `${winds.slice(0, -1).join(", ")} or ${winds[winds.length - 1]}`;
