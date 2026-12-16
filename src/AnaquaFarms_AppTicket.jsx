@@ -7,6 +7,7 @@ import FieldFilter from "./FieldFilter";
 import { AttachmentPicker, AttachmentStrip } from "./Attachments";
 import { attachmentList } from "./utils/attachments";
 import { avoidWinds, hazardsAtRisk, hazardLabel } from "./utils/drift";
+import { DriftEditor, DriftBadge } from "./DriftRisks";
 import { EMPTY_FIELD_FILTERS, makeFieldFilter, countFieldFilters, lastSprayedByField, sprayedDaysAgo, lastProductByField, daysAgo } from "./fieldFilters";
 import BoundaryAssignMap from "./BoundaryAssignMap";
 import ApplicatorView from "./ApplicatorView";
@@ -3574,6 +3575,7 @@ export default function App() {
   const [newMode,         setNewMode]         = useState("ticket");
   const [attachBusy,      setAttachBusy]      = useState(false);  // a ticket photo is uploading
   const [driftHazards,    setDriftHazards]    = useState([]);     // houses / crops / water beside fields
+  const [driftFieldId,    setDriftFieldId]    = useState(null);   // Fields tab: drift editor open on this field
   useEffect(() => { if (view !== "form") setNewMode("ticket"); }, [view]);
   const scoutMode = view === "form" && !editingId && newMode === "scout";
 
@@ -7248,7 +7250,8 @@ export default function App() {
                       return s;
                     });
                     return (
-                      <div key={f.id} onClick={merging ? toggleMerge : undefined} role={merging ? "checkbox" : undefined} aria-checked={merging ? selected : undefined}
+                      <React.Fragment key={f.id}>
+                      <div onClick={merging ? toggleMerge : undefined} role={merging ? "checkbox" : undefined} aria-checked={merging ? selected : undefined}
                         style={{ background: selected ? theme.tintBlue : theme.card, borderRadius:14, padding:"13px 14px", border:`1.5px solid ${selected ? theme.blue : theme.line}`, boxShadow:"0 6px 18px -9px rgba(20,40,26,0.16)", display:"flex", alignItems:"flex-start", gap:12, cursor: merging ? "pointer" : "default" }}>
                         {merging ? (
                           <span style={{ width:34, height:34, borderRadius:10, background: selected ? theme.blue : theme.fill, color: theme.card, display:"flex", alignItems:"center", justifyContent:"center", flexShrink:0, marginTop:1, border: selected ? "none" : `1.5px solid ${theme.dash}`, boxSizing:"border-box" }}>
@@ -7267,12 +7270,20 @@ export default function App() {
                               {fieldTraits.map(t => <span key={t} style={{ background: theme.tintBlue, color: theme.blue, borderRadius:6, padding:"3px 8px", fontSize:10.5, fontWeight:700, whiteSpace:"nowrap" }}>{t}</span>)}
                             </div>
                           )}
+                          {driftHazards.some(h => h.field_id === f.id) && (
+                            <div style={{ marginTop:5 }}><DriftBadge hazards={driftHazards.filter(h => h.field_id === f.id)} theme={theme} /></div>
+                          )}
                         </div>
                         <div style={{ display:"flex", flexDirection:"column", alignItems:"flex-end", gap:8 }}>
                           <span style={{ fontFamily:"'Space Grotesk',monospace", fontSize:14, fontWeight:700, color: theme.onGreen }}>
                             {isMetric ? (parseFloat(f.acres||0)*0.404686).toFixed(1) : parseFloat(f.acres||0).toFixed(1)}
                           </span>
                           {!merging && <div style={{ display:"flex", gap:6 }}>
+                            {!isViewer && (
+                              <button onClick={() => setDriftFieldId(driftFieldId === f.id ? null : f.id)} aria-label={`Drift risks for ${f.name}`} title="Drift risks"
+                                style={{ height:32, borderRadius:9, background: driftFieldId === f.id ? theme.tintAmber : theme.fill, border:"none", cursor:"pointer",
+                                  color: driftFieldId === f.id ? theme.amber : theme.ink2, fontSize:12, fontWeight:800, padding:"0 9px", fontFamily:"inherit" }}>Drift</button>
+                            )}
                             <button onClick={() => { setEditingFieldId(f.id); setEditFieldDraft({...f, traits: f.traits||[]}); }} aria-label={`Edit ${f.name}`}
                               style={{ width:32, height:32, borderRadius:9, background: theme.fill, border:"none", cursor:"pointer", color: theme.ink2, display:"flex", alignItems:"center", justifyContent:"center" }}>
                               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4z" /><path d="M14 6l4 4" /></svg>
@@ -7281,6 +7292,11 @@ export default function App() {
                           </div>}
                         </div>
                       </div>
+                      {driftFieldId === f.id && !merging && (
+                        <DriftEditor field={f} orgId={currentOrg?.id} hazards={driftHazards} onHazardsChange={setDriftHazards}
+                          theme={theme} showToast={showToast} canRemove={!isViewer} onDone={() => setDriftFieldId(null)} />
+                      )}
+                      </React.Fragment>
                     );
                   })}
                 </div>
@@ -7290,7 +7306,7 @@ export default function App() {
                   <thead>
                     <tr>
                       {isOwner && fieldMergeMode && <th style={th}></th>}
-                      {["Field Name","Crop","Acres","Traits","Boundary",""].map(h => <th key={h} style={th}>{h}</th>)}
+                      {["Field Name","Crop","Acres","Traits","Drift risk","Boundary",""].map(h => <th key={h} style={th}>{h}</th>)}
                     </tr>
                   </thead>
                   <tbody>
@@ -7301,7 +7317,7 @@ export default function App() {
                         const editTraits = editFieldDraft.traits || [];
                         return (
                           <tr key={f.id} style={{ background: theme.fieldTint }}>
-                            <td style={td} colSpan={5}>
+                            <td style={td} colSpan={6}>
                               <div style={{ display:"grid", gridTemplateColumns: isMobile ? "1fr 1fr" : "2fr 1fr 1fr auto", gap:6, alignItems:"end", padding:"4px 0" }}>
                                 <div>
                                   <label style={{ ...labelT, fontSize:10 }}>Field Name</label>
@@ -7378,11 +7394,20 @@ export default function App() {
                                 : <span style={{ color: theme.mut, fontSize:11 }}>none</span>}
                             </td>
                             <td style={td}>
+                              {driftHazards.some(h => h.field_id === f.id)
+                                ? <DriftBadge hazards={driftHazards.filter(h => h.field_id === f.id)} theme={theme} />
+                                : <span style={{ color: theme.mut, fontSize:11 }}>—</span>}
+                            </td>
+                            <td style={td}>
                               {f.boundary
                                 ? <span style={{ background: theme.tintGreen, color: theme.onGreen, borderRadius:4, padding:"1px 7px", fontSize:10, fontWeight:700 }}>✓ boundary</span>
                                 : <span style={{ color: theme.mut, fontSize:11 }}>—</span>}
                             </td>
                             <td style={{ ...td, whiteSpace:"nowrap" }}>
+                              {!isViewer && (
+                                <button onClick={() => setDriftFieldId(driftFieldId === f.id ? null : f.id)} title="Drift risks"
+                                  style={{ background: driftFieldId === f.id ? theme.tintAmber : "none", border:"none", borderRadius:5, cursor:"pointer", color: theme.amber, fontSize:11.5, fontWeight:800, marginRight:4, padding:"2px 6px" }}>Drift</button>
+                              )}
                               <button onClick={() => { setEditingFieldId(f.id); setEditFieldDraft({...f, traits: f.traits||[]}); setCopyBoundaryTargetId(null); }} style={{ background:"none", border:"none", cursor:"pointer", color: theme.onGreen, fontSize:13, marginRight:4 }} title="Edit">✏</button>
                               <button
                                 onClick={() => { setCopyBoundaryTargetId(isCopying ? null : f.id); setBoundarySearch(""); setEditingFieldId(null); }}
@@ -7392,9 +7417,19 @@ export default function App() {
                               <button onClick={() => deleteField(f.id)} style={{ background:"none", border:"none", cursor:"pointer", color: theme.red, fontSize:16 }}>×</button>
                             </td>
                           </tr>
+                          {driftFieldId === f.id && (
+                            <tr>
+                              <td colSpan={7 + (isOwner && fieldMergeMode ? 1 : 0)} style={{ padding:"8px 10px" }}>
+                                <div style={{ maxWidth: 420 }}>
+                                  <DriftEditor field={f} orgId={currentOrg?.id} hazards={driftHazards} onHazardsChange={setDriftHazards}
+                                    theme={theme} showToast={showToast} canRemove={!isViewer} onDone={() => setDriftFieldId(null)} />
+                                </div>
+                              </td>
+                            </tr>
+                          )}
                           {isCopying && (
                             <tr>
-                              <td colSpan={6} style={{ padding:"10px 14px", background: theme.tintAmber, borderTop:`1px solid ${theme.amber}`, borderBottom:`1px solid ${theme.amber}` }}>
+                              <td colSpan={7} style={{ padding:"10px 14px", background: theme.tintAmber, borderTop:`1px solid ${theme.amber}`, borderBottom:`1px solid ${theme.amber}` }}>
                                 <div style={{ fontSize:12, fontWeight:700, color: theme.amber, marginBottom:6 }}>
                                   Copy boundary to <em>{f.name}</em> from:
                                 </div>
