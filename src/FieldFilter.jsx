@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { EMPTY_FIELD_FILTERS, SEASONS, WINDOWS, PLANNED, countFieldFilters, ticketProducts } from "./fieldFilters";
+import { EMPTY_FIELD_FILTERS, SEASONS, WINDOWS, PLANNED, NOT_SPRAYED, countFieldFilters, ticketProducts } from "./fieldFilters";
 
 // One Filter button for the ticket field picker; the panel it opens holds every filter.
 
@@ -71,6 +71,18 @@ export default function FieldFilter({ value, onChange, fields, tickets, matchCou
         <div style={{ marginTop: 8, border: `1px solid ${theme.line}`, borderRadius: 12, padding: "12px 12px 10px", background: theme.fill }}>
           {crops.length > 0 && group("Crop (field library)", crops.map(c => chip(value.crops.includes(c), c, () => toggle("crops", c))))}
           {group("Season", SEASONS.map(s => chip(value.seasons.includes(s.key), s.label, () => toggle("seasons", s.key), s.key)))}
+          {group("Not sprayed in the last", <>
+            {NOT_SPRAYED.map(d => chip(String(value.notSprayedDays) === String(d), d % 7 === 0 && d < 30 ? `${d / 7} week${d > 7 ? "s" : ""}` : `${d} days`,
+              () => onChange({ ...value, notSprayedDays: String(value.notSprayedDays) === String(d) ? "" : String(d) }), d))}
+            <label style={{ display: "flex", alignItems: "center", gap: 5, fontSize: 12.5, color: theme.ink2, fontWeight: 700 }}>
+              <input type="number" inputMode="numeric" min="1" placeholder="#"
+                value={NOT_SPRAYED.map(String).includes(String(value.notSprayedDays)) ? "" : value.notSprayedDays}
+                onChange={e => onChange({ ...value, notSprayedDays: e.target.value.replace(/\D/g, "") })}
+                style={{ width: 52, padding: isMobile ? "7px 8px" : "5px 8px", borderRadius: 999, border: `1.5px solid ${theme.line}`, background: theme.card, color: theme.ink,
+                  fontSize: isMobile ? 16 : 12.5, fontFamily: "inherit", textAlign: "center", outline: "none" }} />
+              days
+            </label>
+          </>)}
           {group("Planned", PLANNED.map(p => chip(value.planned === p.key, p.label, () => onChange({ ...value, planned: value.planned === p.key ? "" : p.key }), p.key)))}
           {products.length > 0 && group("Sprayed with", <>
             {shownProducts.map(p => chip(value.products.includes(p), p, () => toggle("products", p)))}

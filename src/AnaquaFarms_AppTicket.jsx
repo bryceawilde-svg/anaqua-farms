@@ -4,7 +4,7 @@ import { fmtAcres, fmtAcresShort, fmtTankVol, fmtGpa, fmtTemp, fmtWindSpeed, are
 import { parseCSV, csvCell } from "./utils/csv";
 import FieldMapPicker from "./FieldMapPicker";
 import FieldFilter from "./FieldFilter";
-import { EMPTY_FIELD_FILTERS, makeFieldFilter, countFieldFilters } from "./fieldFilters";
+import { EMPTY_FIELD_FILTERS, makeFieldFilter, countFieldFilters, lastSprayedByField, sprayedDaysAgo } from "./fieldFilters";
 import BoundaryAssignMap from "./BoundaryAssignMap";
 import ApplicatorView from "./ApplicatorView";
 import FieldHistoryMap from "./FieldHistoryMap";
@@ -3710,9 +3710,10 @@ export default function App() {
   // cotton fields without changing the ticket's own crop.
   const fieldQuery = fieldSearch.trim().toLowerCase();
   const fieldFilterOn  = countFieldFilters(fieldFilters) > 0;
-  const passesFilter   = makeFieldFilter(fieldFilters, { tickets, cropSeasons });
+  const passesFilter   = makeFieldFilter(fieldFilters, { tickets: tickets.filter(t => t.id !== editingId), cropSeasons });
   const filterMatches  = fieldFilterOn ? fieldLibrary.filter(passesFilter) : fieldLibrary;
   const filterMatchIds = fieldFilterOn ? new Set(filterMatches.map(f => f.id)) : null;
+  const lastSprayed    = fieldFilters.notSprayedDays ? lastSprayedByField(tickets.filter(t => t.id !== editingId)) : null;
   const filterLeft     = filterMatches.filter(f => !form.selectedFields.find(s => s.id === f.id)).length;
   const filteredFields = filterMatches.filter(f =>
     (f.name.toLowerCase().includes(fieldQuery) || (f.crop || "").toLowerCase().includes(fieldQuery)) &&
@@ -4770,7 +4771,7 @@ export default function App() {
                             onMouseEnter={e => e.currentTarget.style.background = theme.fill}
                             onMouseLeave={e => e.currentTarget.style.background="transparent"}
                           >
-                            <span>{f.name}{f.crop && <span style={{ color: fieldMatchesSite(f, form.crop) ? theme.onGreen : theme.mut, fontSize:12, fontWeight: fieldMatchesSite(f, form.crop) ? 700 : 400, marginLeft:6 }}>{f.crop}{isOffSeason(f.crop) ? ` · ${SEASON_LABEL[cropSeasons[f.crop]] || "off season"}` : ""}</span>}</span>
+                            <span>{f.name}{f.crop && <span style={{ color: fieldMatchesSite(f, form.crop) ? theme.onGreen : theme.mut, fontSize:12, fontWeight: fieldMatchesSite(f, form.crop) ? 700 : 400, marginLeft:6 }}>{f.crop}{isOffSeason(f.crop) ? ` · ${SEASON_LABEL[cropSeasons[f.crop]] || "off season"}` : ""}</span>}{lastSprayed && <span style={{ color: theme.mut, fontSize:12, marginLeft:6 }}>· {sprayedDaysAgo(lastSprayed, f.id) == null ? "never sprayed" : `sprayed ${sprayedDaysAgo(lastSprayed, f.id)}d ago`}</span>}</span>
                             <span style={{ color: theme.onGreen, fontWeight:700, fontSize:12, fontFamily:"'Space Grotesk',monospace" }}>{fmtAcresShort(f.acres, isMetric)}</span>
                           </div>
                         ))}
