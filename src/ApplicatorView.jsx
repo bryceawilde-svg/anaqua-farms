@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import ApplicatorMapView from "./ApplicatorMapView";
 import TargetZoneBadge, { isTargetZone } from "./TargetZoneBadge";
+import { AttachmentStrip } from "./Attachments";
+import { attachmentList } from "./utils/attachments";
 
 function fmtDate(d) {
   if (!d) return "";
@@ -600,6 +602,12 @@ export default function ApplicatorView({ tickets, fieldLibrary, onSaveFieldSched
           <div style={{ padding: "8px 14px", borderTop: `1px solid ${t_.divider}`, fontSize: 13 }}>
             <div style={{ fontSize: 10, color: t_.mut, fontWeight: 700, textTransform: "uppercase", marginBottom: 3 }}>Notes</div>
             <div style={{ color: t_.ink2 }}>{t.notes}</div>
+          </div>
+        )}
+        {attachmentList(t.attachments).length > 0 && (
+          <div style={{ padding: "8px 14px 12px", borderTop: `1px solid ${t_.divider}` }}>
+            <div style={{ fontSize: 10, color: t_.mut, fontWeight: 700, textTransform: "uppercase" }}>Photos & maps</div>
+            <AttachmentStrip items={attachmentList(t.attachments)} theme={t_} size={84} />
           </div>
         )}
       </div>

@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { supabase } from "./supabaseClient";
 import ScoutingForm from "./ScoutingForm";
+import { AttachmentStrip } from "./Attachments";
+import { attachmentList } from "./utils/attachments";
 import { PRESSURES } from "./utils/scouting";
 
 // Heaviest first. "At threshold" is the action point, so it outranks "heavy".
@@ -128,6 +130,7 @@ export default function ScoutingView({ fields, pests, tickets, orgId, userId, ca
                     {pressureBadge(o.pressure)}
                   </div>
                   {o.notes && <div style={{ fontSize: 13.5, color: theme.ink2, marginTop: 4, lineHeight: 1.4 }}>{o.notes}</div>}
+                  <AttachmentStrip items={attachmentList(o.attachments)} theme={theme} size={60} />
                   <div style={{ fontSize: 12, color: theme.mut, marginTop: 4 }}>Logged by {who(o, userId)} · {when(o.observed_at)}</div>
                 </div>
                 {canEdit && dismissing !== o.id && (
