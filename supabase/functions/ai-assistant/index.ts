@@ -163,8 +163,9 @@ Deno.serve(async (req) => {
   const { action, ...payload } = body as { action: string; [key: string]: unknown };
 
   // Every AI action is a Pro feature: the caller must be signed in and an active
-  // member of an organization whose plan is pro. organizations.plan is server-only,
-  // so reading it with the caller's own login can't be spoofed.
+  // member of an organization whose plan is pro or whose Pro trial is still running.
+  // organizations.plan and trial_ends_at are both server-only, so reading them with
+  // the caller's own login can't be spoofed.
   const authed = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_ANON_KEY")!, {
     global: { headers: { Authorization: req.headers.get("Authorization") ?? "" } },
     auth: { persistSession: false },
@@ -177,10 +178,10 @@ Deno.serve(async (req) => {
   }
   const { data: proOrgs } = await authed
     .from("org_memberships")
-    .select("org_id, organizations!inner(plan)")
+    .select("org_id, organizations!inner(plan, trial_ends_at)")
     .eq("user_id", user.id)
     .eq("status", "active")
-    .eq("organizations.plan", "pro")
+    .or(`plan.eq.pro,trial_ends_at.gt.${new Date().toISOString()}`, { referencedTable: "organizations" })
     .limit(1);
   if (!proOrgs?.length) {
     return new Response(JSON.stringify({ error: "Pro plan required" }), {

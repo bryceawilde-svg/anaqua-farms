@@ -18,6 +18,8 @@ import JSZip from "jszip";
 import * as shapefile from "shapefile";
 import { QRCodeSVG } from "qrcode.react";
 import { buildTheme, ACCENTS, DEFAULT_THEME } from "./utils/theme";
+import { hasPro, trialDaysLeft } from "./utils/trial";
+import Landing from "./Landing";
 
 // ── Constants ──────────────────────────────────────────────────────────────────
 // Full reference crop list — used as the org crop library default.
@@ -55,6 +57,10 @@ const WIND_DIRS  = ["N","NE","E","SE","S","SW","W","NW"];
 // URL: "type=recovery" means open Set new password; an error means the link is spent.
 const RESET_HASH = typeof window !== "undefined" ? new URLSearchParams(window.location.hash.slice(1)) : new URLSearchParams();
 const RESET_LINK_OPENED = RESET_HASH.get("type") === "recovery";
+// Set once someone signs in on this device, so a returning user's next visit opens
+// on the sign-in form instead of the marketing page.
+const RETURNING_KEY     = "boomlog:returning";
+const markReturning     = () => { try { localStorage.setItem(RETURNING_KEY, "1"); } catch { /* storage blocked */ } };
 const RESET_LINK_ERROR  = RESET_HASH.get("error_code") === "otp_expired"
   ? "That reset link has expired or was already used. Request a new one below."
   : (RESET_HASH.get("error_description") || "").replace(/\+/g, " ");
@@ -1878,7 +1884,16 @@ export default function App() {
   // ── Auth state
   const [session,      setSession]      = useState(null);
   const [authLoading,  setAuthLoading]  = useState(true);
-  const [authView,     setAuthView]     = useState(RESET_LINK_ERROR ? "forgot" : "login");
+  // First-time visitors see the marketing page; anyone who has signed in on this
+  // device before, or followed a link to /?signin, goes straight to the form.
+  const [authView,     setAuthView]     = useState(() => {
+    if (RESET_LINK_ERROR) return "forgot";
+    try {
+      if (new URLSearchParams(window.location.search).has("signin")) return "login";
+      if (localStorage.getItem(RETURNING_KEY)) return "login";
+    } catch { /* storage blocked: show the page */ }
+    return "landing";
+  });
   const [authEmail,    setAuthEmail]    = useState("");
   const [authPassword, setAuthPassword] = useState("");
   const [authError,    setAuthError]    = useState(RESET_LINK_ERROR);
@@ -2159,10 +2174,12 @@ export default function App() {
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
       setSession(session);
+      if (session) markReturning();
       setAuthLoading(false);
     });
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
       setSession(session);
+      if (session) markReturning();
       if (event === "PASSWORD_RECOVERY") setPwRecovery(true);
       if (!session) setPwRecovery(false);
       if (!session) { setCurrentOrg(null); setUserRole(null); setOrgMembers([]); setShowOrgCreate(false); }
@@ -2174,7 +2191,7 @@ export default function App() {
     if (!session) return;
     // Fast path: check for active membership without claiming first (saves one RPC round-trip for existing users)
     supabase.from("org_memberships")
-      .select("org_id, role, organizations(id, name, plan, features, unit_system, farm_zip, farm_lat, farm_lng, crops, timezone, posting_contacts)")
+      .select("org_id, role, organizations(id, name, plan, trial_ends_at, features, unit_system, farm_zip, farm_lat, farm_lng, crops, timezone, posting_contacts)")
       .eq("user_id", session.user.id)
       .eq("status", "active")
       .limit(1)
@@ -2187,7 +2204,7 @@ export default function App() {
           // No active org — claim pending invites (new user or invite recipient) then re-check
           await supabase.rpc("claim_pending_invites");
           const { data: claimed } = await supabase.from("org_memberships")
-            .select("org_id, role, organizations(id, name, plan, features, unit_system, farm_zip, farm_lat, farm_lng, crops, timezone, posting_contacts)")
+            .select("org_id, role, organizations(id, name, plan, trial_ends_at, features, unit_system, farm_zip, farm_lat, farm_lng, crops, timezone, posting_contacts)")
             .eq("user_id", session.user.id)
             .eq("status", "active")
             .limit(1)
@@ -2348,7 +2365,8 @@ export default function App() {
     showToast("Password updated.", "success");
   }
 
-  const isPro      = currentOrg?.plan === "pro";
+  const isPro      = hasPro(currentOrg);
+  const trialLeft  = currentOrg?.plan === "pro" ? 0 : trialDaysLeft(currentOrg);
   const isOwner    = userRole === "owner";
   const isViewer   = userRole === "viewer" || userRole === "applicator";
   const isMetric   = currentOrg?.unit_system === "metric";
@@ -3798,6 +3816,11 @@ export default function App() {
       </div>
       </div>
     </div>
+  );
+
+  if (!session && authView === "landing") return (
+    <Landing theme={theme} isMobile={isMobile}
+      onStart={(v) => { setAuthView(v); setAuthError(""); window.scrollTo(0, 0); }} />
   );
 
   if (!session && authView === "forgot") return (
@@ -8497,15 +8520,17 @@ export default function App() {
                 <div>
                   <div style={{ ...sectionTitleT, marginBottom:2 }}>Organization Plan</div>
                   <div style={{ fontSize: isMobile ? 12 : 11, color: theme.mut }}>
-                    {currentOrg?.plan === "pro" ? "⭐ Pro — all members have Pro access" : "Basic — upgrade to give all members Pro access"}
+                    {currentOrg?.plan === "pro" ? "⭐ Pro — all members have Pro access"
+                      : trialLeft > 0 ? `⭐ Pro trial — ${trialLeft} day${trialLeft === 1 ? "" : "s"} left. After that the farm drops back to Basic and keeps every record.`
+                      : "Basic — upgrade to give all members Pro access"}
                   </div>
                 </div>
                 {/* Plan changes are server-side only (Stripe webhook). Until Stripe is
                     wired, upgrades go through email. */}
                 {currentOrg?.plan !== "pro" && (
-                  <a href="mailto:bryce@boomlog.app?subject=Upgrade%20to%20BoomLog%20Pro"
+                  <a href="mailto:bryce@boomlog.app?subject=Keep%20BoomLog%20Pro"
                     style={{ ...softBtnT, background: theme.green, color:"#fff", textDecoration:"none" }}>
-                    Contact us to upgrade
+                    {trialLeft > 0 ? "Contact us to keep Pro" : "Contact us to upgrade"}
                   </a>
                 )}
               </div>
