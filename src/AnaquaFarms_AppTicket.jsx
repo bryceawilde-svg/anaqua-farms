@@ -2263,6 +2263,24 @@ export default function App() {
   // Each ticket opened on a phone starts with Notes & photos folded.
   useEffect(() => { setNotesOpen(false); }, [view, editingId]);
 
+  // The wind right now at the farm, for the new-ticket drift check (which fields a
+  // wind would carry spray toward houses from). Tickets no longer carry a wind.
+  const [nowWind, setNowWind] = useState(null);
+  const farmLatNow = currentOrg?.farm_lat, farmLngNow = currentOrg?.farm_lng;
+  useEffect(() => {
+    if (view !== "form" || !farmLatNow || !farmLngNow) return;
+    let alive = true;
+    const url = `https://api.open-meteo.com/v1/forecast?latitude=${farmLatNow}&longitude=${farmLngNow}`
+      + `&current=wind_speed_10m,wind_direction_10m&wind_speed_unit=mph`;
+    fetch(url).then(r => r.json()).then(d => {
+      const c = d?.current;
+      if (!alive || !c || c.wind_direction_10m == null) return;
+      const dir = ["N","NE","E","SE","S","SW","W","NW"][Math.round(((c.wind_direction_10m % 360) + 360) % 360 / 45) % 8];
+      setNowWind({ dir, speed: Math.round(c.wind_speed_10m) });
+    }).catch(() => {});
+    return () => { alive = false; };
+  }, [view, farmLatNow, farmLngNow]);
+
   const showToast = (message, type = "error") => {
     setToast({ message, type });
     setTimeout(() => setToast(null), 4500);
@@ -4776,7 +4794,9 @@ export default function App() {
                     .map(sf => ({ f: sf, hz: driftHazards.filter(h => h.field_id === sf.id) }))
                     .filter(r => r.hz.length);
                   if (!rows.length && !waiting && !pendingSplits.length) return null;
-                  const { ok, hold } = splitByWind(form.selectedFields, driftHazards, form.windDir, mix);
+                  // Current wind at the farm; an older ticket's saved wind if it can't be fetched.
+                  const planWind = nowWind?.dir || form.windDir || "";
+                  const { ok, hold } = splitByWind(form.selectedFields, driftHazards, planWind, mix);
                   const groups = groupByWind(hold);
                   const acres = (fs) => fs.reduce((sum, f) => sum + (parseFloat(f.acres) || 0), 0).toFixed(0);
                   const canSplit = hold.length > 0 && !waiting && (ok.length > 0 || groups.length > 1);
@@ -4802,7 +4822,7 @@ export default function App() {
                       )}
                       {rows.length > 0 && hold.length === 0 && (
                         <div style={{ background: theme.tintAmber, border:`1px solid ${theme.amber}`, borderRadius:11, padding:"9px 11px" }}>
-                          <div style={{ fontWeight:800, color: theme.amber, marginBottom:4 }}>Drift risks next to these fields · all OK in a {form.windDir} wind</div>
+                          <div style={{ fontWeight:800, color: theme.amber, marginBottom:4 }}>Drift risks next to these fields{planWind ? ` · all OK in a ${planWind} wind${nowWind ? " (now)" : ""}` : ""}</div>
                           {rows.map(({ f, hz }) => (
                             <div key={f.id} style={{ marginTop:2, color: theme.ink2 }}>{f.name}: {hz.map(h => hazardLine(h, mix)).join(", ")} · no {avoidWinds(hz).join("/")} wind</div>
                           ))}
@@ -4811,12 +4831,12 @@ export default function App() {
                       {hold.length > 0 && (<>
                         {ok.length > 0 && (
                           <div style={{ background: theme.tintGreen, border:`1px solid ${theme.green}`, borderRadius:11, padding:"9px 11px" }}>
-                            <div style={{ fontWeight:800, color: theme.onGreen }}>✓ OK with a {form.windDir} wind · {ok.length} field{ok.length > 1 ? "s" : ""}, {acres(ok)} ac</div>
+                            <div style={{ fontWeight:800, color: theme.onGreen }}>✓ OK with a {planWind} wind{nowWind ? " (now)" : ""} · {ok.length} field{ok.length > 1 ? "s" : ""}, {acres(ok)} ac</div>
                             <div style={{ color: theme.ink2, marginTop:2 }}>{ok.map(f => f.name).join(", ")}</div>
                           </div>
                         )}
                         <div style={{ background: theme.tintRed, border:`1px solid ${theme.red}`, borderRadius:11, padding:"9px 11px" }}>
-                          <div style={{ fontWeight:800, color: theme.red }}>✋ {form.windDir} wind blows toward a drift risk · {hold.length} field{hold.length > 1 ? "s" : ""}, {acres(hold.map(h => h.field))} ac</div>
+                          <div style={{ fontWeight:800, color: theme.red }}>✋ {planWind} wind{nowWind ? " now" : ""} blows toward a drift risk · {hold.length} field{hold.length > 1 ? "s" : ""}, {acres(hold.map(h => h.field))} ac</div>
                           {groups.map((g, gi) => (
                             <div key={gi} style={{ marginTop:6 }}>
                               {groups.length > 1 || ok.length > 0 ? (
