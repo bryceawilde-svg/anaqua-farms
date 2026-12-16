@@ -2969,6 +2969,7 @@ export default function App() {
         actualDateStart:  prev.actualDateStart  ?? fs.actualDateStart,
         actualDateEnd:    prev.actualDateEnd    ?? fs.actualDateEnd,
         fieldWeather:     prev.fieldWeather     ?? fs.fieldWeather,
+        later:            prev.later            ?? fs.later,
       };
     });
     // Re-derive the cab queue status from the new field list. Adding fields to a

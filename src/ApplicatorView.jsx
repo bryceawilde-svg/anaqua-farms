@@ -4,7 +4,7 @@ import ApplicatorMapView from "./ApplicatorMapView";
 import TargetZoneBadge, { isTargetZone } from "./TargetZoneBadge";
 import { AttachmentStrip } from "./Attachments";
 import { attachmentList } from "./utils/attachments";
-import { avoidWinds, hazardsAtRiskFor, hazardLine, windList } from "./utils/drift";
+import { avoidWinds, goodWinds, hazardsAtRiskFor, hazardLine, windList } from "./utils/drift";
 
 function fmtDate(d) {
   if (!d) return "";
@@ -143,11 +143,13 @@ export default function ApplicatorView({ tickets, fieldLibrary, onSaveFieldSched
     const lng = near?.centroid_lng || farmLng;
     if (!lat || !lng) return;
     let alive = true;
+    // A reading over 45 minutes old (no signal since) is marked stale and not used.
     const load = () => fetchFieldWeather(lat, lng).then(w => { if (alive && w) setLiveWx({ ...w, at: Date.now(), ticketId: selId }); });
     load();
     const timer = setInterval(load, 10 * 60 * 1000);
+    const staleCheck = setInterval(() => setLiveWx(w => w && !w.stale && Date.now() - w.at > 45 * 60 * 1000 ? { ...w, stale: true } : w), 60 * 1000);
     window.addEventListener("online", load);
-    return () => { alive = false; clearInterval(timer); window.removeEventListener("online", load); };
+    return () => { alive = false; clearInterval(timer); clearInterval(staleCheck); window.removeEventListener("online", load); };
   }, [selId, farmLat, farmLng]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const enrichFields = (selectedFields) =>
@@ -226,7 +228,11 @@ export default function ApplicatorView({ tickets, fieldLibrary, onSaveFieldSched
                     </div>
                     <span style={{ fontFamily:"'Space Grotesk',monospace", fontSize:12, fontWeight:700, color: t_.ink2 }}>{doneCount}/{total}</span>
                   </div>
-                  <div style={{ fontSize:11.5, color: t_.mut, marginTop:7 }}>{total - doneCount} field{total-doneCount!==1?"s":""} · {remAcres.toFixed(1)} ac left</div>
+                  <div style={{ fontSize:11.5, color: t_.mut, marginTop:7 }}>
+                    {total - doneCount} field{total-doneCount!==1?"s":""} · {remAcres.toFixed(1)} ac left
+                    {(() => { const n = sched.filter(fs => fs.later && !fs.actualTimeEnd).length;
+                      return n ? <span style={{ color: t_.amber, fontWeight:700 }}> · {n} saved for later</span> : null; })()}
+                  </div>
                 </div>
               );
             })}
@@ -272,8 +278,24 @@ export default function ApplicatorView({ tickets, fieldLibrary, onSaveFieldSched
 
   // Classify each field
   const getEntry = (fieldId) => schedule.find(fs => fs.id === fieldId) || { actualTimeStart: "", actualTimeEnd: "" };
-  const pendingFields   = enriched.filter(f => !getEntry(f.id).actualTimeEnd);
+  // Fields put off in the cab because the wind is wrong stay on the ticket, set aside
+  // in their own list until they're brought back.
+  const pendingFields   = enriched.filter(f => !getEntry(f.id).actualTimeEnd && !getEntry(f.id).later);
+  const laterFields     = enriched.filter(f => !getEntry(f.id).actualTimeEnd &&  getEntry(f.id).later);
   const completedFields = enriched.filter(f =>  getEntry(f.id).actualTimeEnd);
+  const setLater = (field, later) => {
+    const updated = schedule.map(fs => fs.id === field.id ? { ...fs, later } : fs);
+    onSaveFieldSchedule(t.id, updated);
+    if (later && focusFieldId === field.id) setFocusFieldId(null);
+  };
+  // The wind to judge drift by: recorded at Start, else the wind right now (ignored once
+  // over 45 minutes old, e.g. offline), else the ticket's.
+  const mix = chems;
+  const windFor = (entry) => {
+    const recorded = entry.fieldWeather?.windDir;
+    const now = !recorded && liveWx?.ticketId === t.id && !liveWx.stale ? liveWx.windDir : null;
+    return { wind: recorded || now || t.windDir, now: !!now };
+  };
 
   const enterReorder = () => { setReorderMode(true); setTapOrder([]); };
   const exitReorder  = () => { setReorderMode(false); setTapOrder([]); };
@@ -290,7 +312,7 @@ export default function ApplicatorView({ tickets, fieldLibrary, onSaveFieldSched
     // Fields tapped in order, then any untapped pending fields in original order
     const tapped   = tapOrder.map(id => pendingFields.find(f => f.id === id)).filter(Boolean);
     const untapped = pendingFields.filter(f => !tapOrder.includes(f.id));
-    const newAll   = [...tapped, ...untapped, ...completedFields];
+    const newAll   = [...tapped, ...untapped, ...laterFields, ...completedFields];
     const newSchedule = newAll.map(f =>
       schedule.find(fs => fs.id === f.id) || {
         id: f.id, name: f.name, acres: f.acres,
@@ -458,7 +480,9 @@ export default function ApplicatorView({ tickets, fieldLibrary, onSaveFieldSched
   const fieldRows = (
     <>
         {pendingFields.length === 0 && (
-          <div style={{ padding: "12px 14px", fontSize: 13, color: t_.mut }}>All fields completed.</div>
+          <div style={{ padding: "12px 14px", fontSize: 13, color: t_.mut }}>
+            {laterFields.length ? `${laterFields.length} field${laterFields.length > 1 ? "s" : ""} saved for later.` : "All fields completed."}
+          </div>
         )}
         {pendingFields.map((f, listIdx) => {
           const entry      = getEntry(f.id);
@@ -466,6 +490,9 @@ export default function ApplicatorView({ tickets, fieldLibrary, onSaveFieldSched
           const isFocused  = focusFieldId === f.id;
           const tapPos     = tapOrder.indexOf(f.id);  // -1 if not yet tapped
           const isTapped   = tapPos !== -1;
+          const hz         = driftHazards.filter(h => h.field_id === f.id);
+          const { wind, now } = windFor(entry);
+          const risk       = hz.length > 0 && hazardsAtRiskFor(hz, wind, mix).length > 0;
 
           // In reorder mode the whole row is the tap target
           const rowClick = reorderMode
@@ -499,28 +526,31 @@ export default function ApplicatorView({ tickets, fieldLibrary, onSaveFieldSched
                   {reorderMode ? (isTapped ? tapPos + 1 : "·") : listIdx + 1}
                 </div>
                 <div style={{ flex: 1, minWidth: 0 }}>
-                  <div style={{ fontWeight: 700, fontSize: 14, color: t_.ink, lineHeight: 1.25 }}>{f.name}</div>
+                  <div style={{ fontWeight: 700, fontSize: 14, color: t_.ink, lineHeight: 1.25, display: "flex", alignItems: "center", gap: 6 }}>
+                    {risk && !reorderMode && (
+                      <span title="The wind blows toward a drift risk" aria-label="Wind is wrong for this field"
+                        style={{ width: 18, height: 18, borderRadius: "50%", background: t_.red, color: "#fff", flexShrink: 0,
+                          display: "inline-flex", alignItems: "center", justifyContent: "center", fontSize: 12.5, fontWeight: 900, lineHeight: 1 }}>!</span>
+                    )}
+                    <span style={{ minWidth: 0 }}>{f.name}</span>
+                  </div>
                   <div style={{ fontSize: 12, color: t_.mut }}>
                     {parseFloat(f.acres || 0).toFixed(2)} ac
                     {started && !reorderMode && <span style={{ marginLeft: 6, color: t_.green, fontWeight: 600, whiteSpace: "nowrap" }}>{"\u25B6\uFE0E"} {fmtHHMM(entry.actualTimeStart)}</span>}
                   </div>
-                  {(() => {
-                    // Drift risks beside this field; red when the wind blows toward one. The
-                    // wind is the one recorded at Start; before that, the wind right now
-                    // (ignored once it is over 45 minutes old, e.g. offline); else the ticket's.
-                    const hz = driftHazards.filter(h => h.field_id === f.id);
-                    if (!hz.length) return null;
-                    const recorded = entry.fieldWeather?.windDir;
-                    const now = !recorded && liveWx?.ticketId === t.id && Date.now() - liveWx.at < 45 * 60 * 1000 ? liveWx.windDir : null;
-                    const wind = recorded || now || t.windDir;
-                    const mix = (t.chemicals || []).filter(c => c.name);
-                    const risk = hazardsAtRiskFor(hz, wind, mix).length > 0;
-                    return (
-                      <div style={{ fontSize: 11.5, fontWeight: 700, color: risk ? t_.red : t_.amber, marginTop: 2 }}>
-                        ⚠ {hz.map(h => hazardLine(h, mix)).join(", ")} · {risk ? `${wind} wind${now ? " now" : ""} blows toward it` : `no ${avoidWinds(hz).join("/")} wind`}
-                      </div>
-                    );
-                  })()}
+                  {hz.length > 0 && (
+                    // Drift risks beside this field; red when the wind blows toward one.
+                    <div style={{ fontSize: 11.5, fontWeight: 700, color: risk ? t_.red : t_.amber, marginTop: 2 }}>
+                      ⚠ {hz.map(h => hazardLine(h, mix)).join(", ")} · {risk ? `${wind} wind${now ? " now" : ""} blows toward it` : `no ${avoidWinds(hz).join("/")} wind`}
+                    </div>
+                  )}
+                  {risk && !started && !reorderMode && (
+                    <button onClick={(e) => { e.stopPropagation(); setLater(f, true); }}
+                      style={{ marginTop: 6, padding: "8px 12px", minHeight: 36, borderRadius: 10, border: `1.5px solid ${t_.red}`, background: t_.card,
+                        color: t_.red, fontWeight: 800, fontSize: 12.5, cursor: "pointer", fontFamily: "inherit" }}>
+                      ⏸ Save for later
+                    </button>
+                  )}
                 </div>
                 {!reorderMode && (f.centroid_lat && f.centroid_lng ? (
                   <a
@@ -558,6 +588,34 @@ export default function ApplicatorView({ tickets, fieldLibrary, onSaveFieldSched
 
   const otherBoxes = (
     <>
+      {/* Saved for later: fields put off because the wind was wrong */}
+      {laterFields.length > 0 && (
+        <div style={{ margin: boxMargin, ...boxStyle }}>
+          <div style={{ ...boxHeadStyle, color: t_.amber }}>SAVED FOR LATER ({laterFields.length})</div>
+          {laterFields.map(f => {
+            const hz = driftHazards.filter(h => h.field_id === f.id);
+            const ok = goodWinds(hz, mix);
+            const { wind } = windFor(getEntry(f.id));
+            const risk = hz.length > 0 && hazardsAtRiskFor(hz, wind, mix).length > 0;
+            return (
+              <div key={f.id} style={{ padding: isMobile ? "8px 12px" : "10px 16px", borderTop: `1px solid ${t_.divider}`, display: "flex", alignItems: "center", gap: 10 }}>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ fontWeight: 700, fontSize: 13.5, color: t_.ink }}>{f.name}</div>
+                  <div style={{ fontSize: 11.5, fontWeight: 700, color: risk ? t_.red : t_.onGreen }}>
+                    {parseFloat(f.acres || 0).toFixed(2)} ac · {ok.length ? `needs ${windList(ok)} wind` : "no wind works with this mix"}{wind ? (risk ? ` · ${wind} now` : ` · ${wind} now is OK`) : ""}
+                  </div>
+                </div>
+                <button onClick={() => setLater(f, false)}
+                  style={{ padding: "9px 12px", minHeight: 40, borderRadius: 10, border: "none", background: risk ? t_.fill : t_.green,
+                    color: risk ? t_.ink2 : "#fff", fontWeight: 800, fontSize: 12.5, cursor: "pointer", fontFamily: "inherit", whiteSpace: "nowrap" }}>
+                  ↩ Back to list
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
       {/* Completed fields — collapsible */}
       {completedFields.length > 0 && (
         <div style={{ margin: boxMargin, ...boxStyle }}>
