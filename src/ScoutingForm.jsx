@@ -4,6 +4,7 @@ import { PRESSURES } from "./utils/scouting";
 import { AttachmentPicker } from "./Attachments";
 import { DriftList, DriftCompass } from "./DriftRisks";
 import { addHazards, removeHazard } from "./utils/driftStore";
+import { fieldsNear, fmtMiles, currentLocation } from "./utils/nearby";
 
 
 // "Log scouting": field, pest (from the pest library), pressure, note, photos, and
@@ -18,6 +19,7 @@ export default function ScoutingForm({ fields, pests, orgId, theme, isMobile, st
   const { inp, sel, labelT } = styles;
   const [fieldId, setFieldId]   = useState(null);
   const [fieldQ, setFieldQ]     = useState("");
+  const [near, setNear]         = useState(null);   // null · "loading" · { list } · { error }
   const [pest, setPest]         = useState("");
   const [pressure, setPressure] = useState("");
   const [notes, setNotes]       = useState("");
@@ -32,6 +34,15 @@ export default function ScoutingForm({ fields, pests, orgId, theme, isMobile, st
   const field = fields.find(f => f.id === fieldId) || null;
   const q = fieldQ.trim().toLowerCase();
   const fieldMatches = q ? fields.filter(f => (f.name || "").toLowerCase().includes(q)).slice(0, 8) : [];
+  // Fields around where you're standing, the one you're in first.
+  const findNear = async () => {
+    setNear("loading");
+    try {
+      const { lat, lng } = await currentLocation();
+      const list = fieldsNear(lat, lng, fields, 8);
+      setNear(list.length ? { list } : { error: "No fields with a map location yet. Add boundaries in Library." });
+    } catch (e) { setNear({ error: e.message }); }
+  };
   const fieldHazards = field ? hazards.filter(h => h.field_id === field.id) : [];
   const hasObservation = !!pest && !!pressure;
   const hasDrift = driftSides.length > 0;
@@ -111,7 +122,31 @@ export default function ScoutingForm({ fields, pests, orgId, theme, isMobile, st
             </div>
           ) : (
             <>
-              <input value={fieldQ} onChange={e => setFieldQ(e.target.value)} placeholder="Search fields…" style={{ ...inp, fontSize: 16 }} />
+              <div style={{ display: "flex", gap: 8 }}>
+                <input value={fieldQ} onChange={e => setFieldQ(e.target.value)} placeholder="Search fields…" style={{ ...inp, fontSize: 16, flex: 1, minWidth: 0 }} />
+                <button type="button" onClick={findNear} disabled={near === "loading"}
+                  style={{ flexShrink: 0, padding: "0 13px", borderRadius: 11, border: `1.5px solid ${theme.green}`, background: theme.tintGreen, color: theme.onGreen,
+                    fontSize: 13.5, fontWeight: 800, cursor: "pointer", fontFamily: "inherit", whiteSpace: "nowrap" }}>
+                  {near === "loading" ? "Locating…" : "📍 Near me"}
+                </button>
+              </div>
+              {!q && near?.error && <div style={{ fontSize: 13, color: theme.red, marginTop: 6 }}>{near.error}</div>}
+              {!q && near?.list && (
+                <div style={{ marginTop: 6, background: theme.card, borderRadius: 12, border: `1px solid ${theme.line}`, overflow: "hidden" }}>
+                  {near.list.map(({ field: f, miles, inside }) => (
+                    <div key={f.id} onClick={() => setFieldId(f.id)} style={{ padding: "12px 13px", borderBottom: `1px solid ${theme.divider}`, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10,
+                      background: inside ? theme.tintGreen : theme.card }}>
+                      <span style={{ minWidth: 0 }}>
+                        <span style={{ fontSize: 15, fontWeight: 700, color: theme.ink }}>{f.name}</span>
+                        <span style={{ fontSize: 12.5, color: theme.mut }}> · {(parseFloat(f.acres) || 0).toFixed(1)} ac{f.crop ? ` · ${f.crop}` : ""}</span>
+                      </span>
+                      <span style={{ fontSize: 13, fontWeight: inside ? 800 : 600, color: inside ? theme.onGreen : theme.mut, whiteSpace: "nowrap" }}>
+                        {inside ? "You're in it" : fmtMiles(miles)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
               {fieldMatches.length > 0 && (
                 <div style={{ marginTop: 6, background: theme.card, borderRadius: 12, border: `1px solid ${theme.line}`, overflow: "hidden" }}>
                   {fieldMatches.map(f => (
@@ -124,6 +159,28 @@ export default function ScoutingForm({ fields, pests, orgId, theme, isMobile, st
               )}
               {q && fieldMatches.length === 0 && <div style={{ fontSize: 13, color: theme.mut, marginTop: 6 }}>No field matches “{fieldQ.trim()}”.</div>}
             </>
+          )}
+        </div>
+
+        <div style={{ marginBottom: 16 }}>
+          {label("Wind / drift risk")}
+          {fieldHazards.length > 0 && (
+            <div style={{ marginBottom: 8 }}>
+              <DriftList hazards={fieldHazards} theme={theme} onRemove={(h) => removeHazard(h, hazards, onHazardsChange, showToast)} />
+            </div>
+          )}
+          {!driftOpen ? (
+            <button type="button" onClick={() => setDriftOpen(true)} disabled={!field}
+              style={{ width: "100%", padding: "11px 12px", borderRadius: 11, border: `1.5px dashed ${theme.inputLine}`, background: theme.card,
+                color: field ? theme.onGreen : theme.mut, fontSize: 13.5, fontWeight: 700, cursor: field ? "pointer" : "default", fontFamily: "inherit" }}>
+              {field ? "+ Which winds to avoid (houses, crops, water…)" : "Pick a field first"}
+            </button>
+          ) : (
+            <div style={{ background: theme.card, border: `1px solid ${theme.line}`, borderRadius: 12, padding: 12 }}>
+              <DriftCompass sides={driftSides} onSides={setDriftSides} kind={driftKind} onKind={setDriftKind} traits={driftTraits} onTraits={setDriftTraits} theme={theme} />
+              <button type="button" onClick={() => { setDriftOpen(false); setDriftSides([]); }}
+                style={{ marginTop: 8, background: "none", border: "none", color: theme.mut, fontSize: 12.5, fontWeight: 700, cursor: "pointer", fontFamily: "inherit", padding: 0 }}>Cancel drift risk</button>
+            </div>
           )}
         </div>
 
@@ -154,28 +211,6 @@ export default function ScoutingForm({ fields, pests, orgId, theme, isMobile, st
               );
             })}
           </div>
-        </div>
-
-        <div style={{ marginBottom: 16 }}>
-          {label("Drift risk nearby")}
-          {fieldHazards.length > 0 && (
-            <div style={{ marginBottom: 8 }}>
-              <DriftList hazards={fieldHazards} theme={theme} onRemove={(h) => removeHazard(h, hazards, onHazardsChange, showToast)} />
-            </div>
-          )}
-          {!driftOpen ? (
-            <button type="button" onClick={() => setDriftOpen(true)} disabled={!field}
-              style={{ width: "100%", padding: "11px 12px", borderRadius: 11, border: `1.5px dashed ${theme.inputLine}`, background: theme.card,
-                color: field ? theme.onGreen : theme.mut, fontSize: 13.5, fontWeight: 700, cursor: field ? "pointer" : "default", fontFamily: "inherit" }}>
-              {field ? "+ Houses, crop or water next to this field" : "Pick a field first"}
-            </button>
-          ) : (
-            <div style={{ background: theme.card, border: `1px solid ${theme.line}`, borderRadius: 12, padding: 12 }}>
-              <DriftCompass sides={driftSides} onSides={setDriftSides} kind={driftKind} onKind={setDriftKind} traits={driftTraits} onTraits={setDriftTraits} theme={theme} />
-              <button type="button" onClick={() => { setDriftOpen(false); setDriftSides([]); }}
-                style={{ marginTop: 8, background: "none", border: "none", color: theme.mut, fontSize: 12.5, fontWeight: 700, cursor: "pointer", fontFamily: "inherit", padding: 0 }}>Cancel drift risk</button>
-            </div>
-          )}
         </div>
 
         <div style={{ marginBottom: 16 }}>

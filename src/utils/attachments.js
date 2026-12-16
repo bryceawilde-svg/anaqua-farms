@@ -6,7 +6,8 @@ import { supabase } from "../supabaseClient";
 
 export const BUCKET = "attachments";
 export const MAX_BYTES = 50 * 1024 * 1024;      // matches the bucket limit
-const MAX_SIDE   = 4096;                        // keeps drone-map detail, shrinks phone photos
+const MAP_SIDE   = 4096;                        // drone maps and other very large images keep their detail
+const PHOTO_SIDE = 2560;                        // phone photos: plenty to zoom, a fraction of the upload
 const THUMB_SIDE = 480;
 export const ACCEPT = "image/*,application/pdf,.pdf,.tif,.tiff";
 
@@ -78,17 +79,20 @@ function parseTiff(v, start) {
 }
 
 // ── Resize ─────────────────────────────────────────────────────────────────────────
-async function drawScaled(file, maxSide) {
-  const bmp = await createImageBitmap(file, { imageOrientation: "from-image" });
+// Decodes the picture once and draws both sizes from it (decoding a 12 MP photo is the
+// slow part on a phone).
+function drawFrom(bmp, maxSide, quality) {
   const scale = Math.min(1, maxSide / Math.max(bmp.width, bmp.height));
   const w = Math.round(bmp.width * scale), h = Math.round(bmp.height * scale);
   const c = document.createElement("canvas");
   c.width = w; c.height = h;
   c.getContext("2d").drawImage(bmp, 0, 0, w, h);
-  bmp.close?.();
-  const blob = await new Promise(r => c.toBlob(r, "image/jpeg", maxSide === THUMB_SIDE ? 0.7 : 0.86));
-  return { blob, width: w, height: h };
+  return new Promise(r => c.toBlob(b => r({ blob: b, width: w, height: h }), "image/jpeg", quality));
 }
+
+// Pictures shown from this device while (and after) they upload, so nothing waits on
+// the network: path → blob: URL.
+const localUrls = new Map();
 
 const safeName = (n) => (n || "file").replace(/[^\w.-]+/g, "_").slice(-80);
 
@@ -108,10 +112,13 @@ export async function uploadAttachment(file, { orgId, kind }) {
   const decodable = /^image\/(jpeg|png|webp|heic|heif)$/.test(type) || (!type && /\.(jpe?g|png)$/i.test(file.name));
   if (decodable) {
     try {
-      const full = await drawScaled(file, MAX_SIDE);
+      const bmp = await createImageBitmap(file, { imageOrientation: "from-image" });
+      const big = Math.max(bmp.width, bmp.height) > 4100;          // drone map, panorama
+      const full = await drawFrom(bmp, big ? MAP_SIDE : PHOTO_SIDE, 0.85);
+      thumb = (await drawFrom(bmp, THUMB_SIDE, 0.7)).blob;
+      bmp.close?.();
       body = full.blob; type = "image/jpeg";
       entry.width = full.width; entry.height = full.height;
-      thumb = (await drawScaled(file, THUMB_SIDE)).blob;
     } catch { /* the browser can't decode it (e.g. HEIC off Safari): upload the original */ }
   } else if (/\.tiff?$/i.test(file.name)) {
     type = "image/tiff";
@@ -119,28 +126,62 @@ export async function uploadAttachment(file, { orgId, kind }) {
 
   const fileName = type === "image/jpeg" && decodable ? entry.name.replace(/\.[^.]+$/, "") + ".jpg" : entry.name;
   const path = `${base}-${safeName(fileName)}`;
-  const up = await supabase.storage.from(BUCKET).upload(path, body, { contentType: type, upsert: false });
+  const thumbPath = thumb ? `${base}-thumb.jpg` : null;
+  // Both at once rather than one after the other.
+  const [up, t] = await Promise.all([
+    supabase.storage.from(BUCKET).upload(path, body, { contentType: type, upsert: false }),
+    thumb ? supabase.storage.from(BUCKET).upload(thumbPath, thumb, { contentType: "image/jpeg", upsert: false }) : null,
+  ]);
   if (up.error) throw up.error;
   entry.path = path; entry.type = type; entry.size = body.size;
-
-  if (thumb) {
-    const thumbPath = `${base}-thumb.jpg`;
-    const t = await supabase.storage.from(BUCKET).upload(thumbPath, thumb, { contentType: "image/jpeg", upsert: false });
-    if (!t.error) entry.thumbPath = thumbPath;
+  if (thumb && !t?.error) entry.thumbPath = thumbPath;
+  if (type.startsWith("image/") && type !== "image/tiff") {
+    localUrls.set(path, URL.createObjectURL(body));
+    if (entry.thumbPath) localUrls.set(thumbPath, URL.createObjectURL(thumb));
   }
   return entry;
 }
 
-// Signed URLs, an hour long, cached for the session so lists don't refetch them.
+// Signed URLs last a day and are remembered on the device, so a photo keeps the same
+// address between visits and the phone (and the app's offline cache) can reuse the
+// copy it already downloaded instead of fetching it again.
+const URL_SECONDS = 24 * 3600;
+const STORE_KEY = "boomlog.attachmentUrls";
 const urlCache = new Map();
+try {
+  const saved = JSON.parse(localStorage.getItem(STORE_KEY) || "{}");
+  const now = Date.now();
+  for (const [p, v] of Object.entries(saved)) if (v?.exp > now) urlCache.set(p, v);
+} catch { /* storage unavailable: just fetch */ }
+const persist = () => {
+  try {
+    const now = Date.now();
+    const keep = [...urlCache.entries()].filter(([, v]) => v.exp > now).slice(-400);
+    localStorage.setItem(STORE_KEY, JSON.stringify(Object.fromEntries(keep)));
+  } catch { /* full or unavailable */ }
+};
+
+// Addresses already known on this device (local pictures, remembered URLs), with no wait.
+export function knownUrls(paths) {
+  const now = Date.now();
+  const out = {};
+  for (const p of paths) {
+    if (!p) continue;
+    const u = localUrls.get(p) || (urlCache.get(p)?.exp > now ? urlCache.get(p).url : null);
+    if (u) out[p] = u;
+  }
+  return out;
+}
+
 export async function signedUrls(paths) {
   const now = Date.now();
-  const need = [...new Set(paths.filter(p => p && !(urlCache.get(p)?.exp > now)))];
+  const need = [...new Set(paths.filter(p => p && !localUrls.has(p) && !(urlCache.get(p)?.exp > now)))];
   if (need.length) {
-    const { data } = await supabase.storage.from(BUCKET).createSignedUrls(need, 3600);
-    (data || []).forEach(d => { if (d.signedUrl) urlCache.set(d.path, { url: d.signedUrl, exp: now + 55 * 60 * 1000 }); });
+    const { data } = await supabase.storage.from(BUCKET).createSignedUrls(need, URL_SECONDS);
+    (data || []).forEach(d => { if (d.signedUrl) urlCache.set(d.path, { url: d.signedUrl, exp: now + (URL_SECONDS - 600) * 1000 }); });
+    persist();
   }
-  return Object.fromEntries(paths.filter(Boolean).map(p => [p, urlCache.get(p)?.url || null]));
+  return knownUrls(paths);
 }
 
 // tickets.attachments may arrive as JSON text from older code paths.
