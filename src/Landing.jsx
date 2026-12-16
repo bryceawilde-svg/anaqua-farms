@@ -70,7 +70,7 @@ export default function Landing({ theme, isMobile, onStart }) {
               <button onClick={() => onStart("login")} style={ghostBtn}>I have an account</button>
             </div>
             <div style={{ fontSize: 13, color: theme.sideMut, marginTop: 14 }}>
-              Free to use · no credit card
+              Free to use · Pro free for 30 days · no credit card
             </div>
           </div>
           <TicketPreview theme={theme} isMobile={isMobile} />
@@ -114,15 +114,21 @@ export default function Landing({ theme, isMobile, onStart }) {
       {/* ── Pricing ── */}
       <div style={{ ...wrap, padding: isMobile ? "44px 18px" : "72px 32px" }}>
         <h2 style={h2}>Pricing</h2>
-        <div style={{ display: "grid", gridTemplateColumns: isMobile ? "1fr" : "1fr 1fr", gap: 16, marginTop: 26, maxWidth: 860 }}>
-          <PlanCard theme={theme} name="Basic" price="Free"
-            points={["Unlimited tickets, fields and chemicals", "Tank-mix, load and timing math", "Field import from shapefiles and CSV", "An application record for every field", "Scouting and field maps", "Print any ticket"]} />
-          <PlanCard theme={theme} name="Pro" price="Contact us" highlight
-            note="Contact us to turn Pro on for your farm."
-            points={["Everything in Basic", "The cab app: queue jobs to the applicator's phone, offline", "Your whole crew, each on their own login", "CSV, TDA reports and Google Sheets export", "REI gate posting with a QR poster", "AI tools: label scanning, tank-mix and crop-safety checks, adjuvant suggestions, advisor chat"]} />
+        <p style={{ fontSize: 15, color: theme.ink2, lineHeight: 1.6, marginTop: 10, maxWidth: 680 }}>
+          Every new farm gets 30 days of Pro free, no credit card. After that, keep Pro or stay on Free. Your records stay either way.
+        </p>
+        <div style={{ display: "grid", gridTemplateColumns: isMobile ? "1fr" : "repeat(3, 1fr)", gap: 16, marginTop: 22 }}>
+          <PlanCard theme={theme} name="Free" price="$0" sub="One person, your own records"
+            points={["Unlimited tickets, fields and chemicals", "Tank-mix, load and timing math", "Field import from shapefiles and CSV", "An application record for every field", "TDA report of all your records", "Scouting, field maps and ticket printing"]} />
+          <PlanCard theme={theme} name="Pro" price="$49/mo" sub="or $490 a year, per farm" highlight
+            note="Free for your first 30 days. During the trial, AI tools are limited to 25 requests a day."
+            points={["Everything in Free", "The cab app: jobs on the applicator's phone, offline", "Up to 5 crew logins", "Date-range TDA reports, CSV and Google Sheets export", "REI gate posting with a QR poster", "AI tools: label scanning, tank-mix and crop-safety checks, adjuvant suggestions, advisor chat"]} />
+          <PlanCard theme={theme} name="Commercial" price="$999/yr" sub="For custom applicators and larger crews"
+            note="Contact us to set it up."
+            points={["Everything in Pro", "Unlimited crew logins"]} />
         </div>
         <div style={{ marginTop: 28 }}>
-          <button onClick={() => onStart("signup")} style={primaryBtn}>Start free</button>
+          <button onClick={() => onStart("signup")} style={primaryBtn}>Start your free trial</button>
         </div>
         <p style={{ fontSize: 12.5, color: theme.mut, lineHeight: 1.6, marginTop: 22, maxWidth: 720 }}>
           EPA numbers, REIs and active ingredients come off your product labels. BoomLog never guesses or pre-fills them.
@@ -140,11 +146,12 @@ export default function Landing({ theme, isMobile, onStart }) {
   );
 }
 
-function PlanCard({ theme, name, price, points, note, highlight }) {
+function PlanCard({ theme, name, price, sub, points, note, highlight }) {
   return (
     <div style={{ background: theme.card, border: `${highlight ? 2 : 1}px solid ${highlight ? theme.green : theme.line}`, borderRadius: 18, padding: "22px 22px 20px" }}>
       <div style={{ fontWeight: 800, fontSize: 15, color: highlight ? theme.onGreen : theme.ink2, textTransform: "uppercase", letterSpacing: "0.06em" }}>{name}</div>
       <div style={{ fontWeight: 800, fontSize: 26, marginTop: 6, letterSpacing: "-0.02em" }}>{price}</div>
+      {sub && <div style={{ fontSize: 13, color: theme.mut, marginTop: 2 }}>{sub}</div>}
       <ul style={{ margin: "14px 0 0", padding: 0, listStyle: "none" }}>
         {points.map(p => (
           <li key={p} style={{ fontSize: 14.5, color: theme.ink2, lineHeight: 1.5, padding: "5px 0", display: "flex", gap: 8 }}>
