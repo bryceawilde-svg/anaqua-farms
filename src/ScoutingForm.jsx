@@ -7,14 +7,14 @@ import { addHazards, removeHazard } from "./utils/driftStore";
 import { fieldsNear, fmtMiles, currentLocation } from "./utils/nearby";
 
 
-// "Log scouting": field, pest (from the pest library), pressure, note, photos, and
+// "Log scouting": field, pest (from the pest library, or a new one added to it), pressure, note, photos, and
 // optionally a drift risk beside the field (which side, what it is). A drift risk alone
 // is enough to save; it's kept on the field, not on the observation.
 // As a sheet by default; `inline` renders it as a page (the + button's Scouting tab),
 // where saving clears the pest, pressure and note but keeps the field, ready for the next.
 // Writes straight to Supabase like every other write in the app — there is no offline
 // queue, so with no signal it says so and keeps what was typed for a retry.
-export default function ScoutingForm({ fields, pests, orgId, theme, isMobile, styles, onClose, onSaved, showToast, inline = false,
+export default function ScoutingForm({ fields, pests, onAddPest, orgId, theme, isMobile, styles, onClose, onSaved, showToast, inline = false,
   hazards = [], onHazardsChange }) {
   const { inp, sel, labelT } = styles;
   const [fieldId, setFieldId]   = useState(null);
@@ -24,6 +24,9 @@ export default function ScoutingForm({ fields, pests, orgId, theme, isMobile, st
   const [pressure, setPressure] = useState("");
   const [notes, setNotes]       = useState("");
   const [saving, setSaving]     = useState(false);
+  const [newPestOpen, setNewPestOpen] = useState(false);
+  const [newPest, setNewPest]         = useState("");
+  const [addingPest, setAddingPest]   = useState(false);
   const [attachments, setAttachments] = useState([]);
   const [uploading, setUploading]     = useState(false);
   const [driftOpen, setDriftOpen]     = useState(false);
@@ -47,7 +50,19 @@ export default function ScoutingForm({ fields, pests, orgId, theme, isMobile, st
   const hasObservation = !!pest && !!pressure;
   const hasDrift = driftSides.length > 0;
   // Either a pest with its pressure, or a drift risk on its own (a half-filled pest blocks it).
-  const ready = !!field && (hasObservation || (hasDrift && !pest && !pressure)) && !saving && !uploading;
+  const ready = !!field && (hasObservation || (hasDrift && !pest && !pressure)) && !saving && !uploading && !addingPest;
+
+  const addPest = async () => {
+    const name = newPest.trim();
+    if (!name || addingPest || !onAddPest) return;
+    setAddingPest(true);
+    const rec = await onAddPest(name);
+    setAddingPest(false);
+    if (!rec) return;
+    setPest(rec.name);
+    setNewPest("");
+    setNewPestOpen(false);
+  };
 
   const failed = (error) => {
     const offline = typeof navigator !== "undefined" && navigator.onLine === false;
@@ -186,10 +201,31 @@ export default function ScoutingForm({ fields, pests, orgId, theme, isMobile, st
 
         <div style={{ marginBottom: 16 }}>
           {label("Pest / weed / disease")}
-          {pests.length ? (
-            <select value={pest} onChange={e => setPest(e.target.value)} style={{ ...sel, fontSize: 16, fontFamily: "inherit" }}>
+          {(newPestOpen || !pests.length) && onAddPest ? (
+            <>
+              <div style={{ display: "flex", gap: 8 }}>
+                <input value={newPest} onChange={e => setNewPest(e.target.value)} autoFocus={newPestOpen}
+                  onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); addPest(); } }}
+                  placeholder="New pest, weed or disease…" style={{ ...inp, fontSize: 16, flex: 1, minWidth: 0 }} />
+                <button type="button" onClick={addPest} disabled={!newPest.trim() || addingPest} style={{
+                  padding: "0 16px", borderRadius: 12, border: "none", fontSize: 14.5, fontWeight: 700, fontFamily: "inherit", whiteSpace: "nowrap",
+                  cursor: newPest.trim() && !addingPest ? "pointer" : "default",
+                  background: newPest.trim() && !addingPest ? theme.header : theme.fill, color: newPest.trim() && !addingPest ? "#fff" : theme.mut,
+                }}>{addingPest ? "Adding…" : "Add"}</button>
+              </div>
+              {pests.length > 0 && (
+                <button type="button" onClick={() => { setNewPestOpen(false); setNewPest(""); }} style={{ background: "none", border: "none", padding: "8px 0 0", color: theme.mut, fontSize: 13, fontWeight: 700, cursor: "pointer", fontFamily: "inherit" }}>
+                  Back to the pest library
+                </button>
+              )}
+              <div style={{ fontSize: 12.5, color: theme.mut, marginTop: 4 }}>Saved to the pest library for everyone in your farm.</div>
+            </>
+          ) : pests.length ? (
+            <select value={pest} onChange={e => { if (e.target.value === "__new__") { setNewPestOpen(true); return; } setPest(e.target.value); }}
+              style={{ ...sel, fontSize: 16, fontFamily: "inherit" }}>
               <option value="">Choose from the pest library…</option>
               {pests.map(p => <option key={p.id} value={p.name}>{p.name}</option>)}
+              {onAddPest && <option value="__new__">+ Add a new pest…</option>}
             </select>
           ) : (
             <div style={{ fontSize: 13, color: theme.ink2, background: theme.fill, borderRadius: 10, padding: "10px 12px" }}>

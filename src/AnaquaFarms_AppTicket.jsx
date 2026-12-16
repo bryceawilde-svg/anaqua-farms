@@ -3755,6 +3755,21 @@ export default function App() {
     supabase.from("pests").insert({ name: trimmed, user_id: session.user.id, org_id: currentOrg?.id })
       .then(({ error }) => { if (error) showToast("Failed to save pest: " + error.message); });
   };
+  // From the scouting form: saves straight away and hands back the row, so the
+  // form can select it. A name already in the library (any case) is reused.
+  const addPestFromScouting = async (name) => {
+    const trimmed = name.trim();
+    if (!trimmed) return null;
+    const existing = pestLibrary.find(p => p.name.toLowerCase() === trimmed.toLowerCase());
+    if (existing) return existing;
+    const { data, error } = await supabase.from("pests")
+      .insert({ name: trimmed, user_id: session.user.id, org_id: currentOrg?.id })
+      .select().single();
+    if (error) { showToast("Couldn't add pest: " + error.message); return null; }
+    setPestLibrary(prev => [...prev, data].sort((a, b) => a.name.localeCompare(b.name)));
+    showToast(`Added ${data.name} to the pest library`, "success");
+    return data;
+  };
   const deletePest = (id) => {
     if (!confirmDelete(pestLibrary.find(p => p.id === id)?.name, "pest")) return;
     setPestLibrary(prev => prev.filter(p => p.id !== id));
@@ -4385,7 +4400,7 @@ export default function App() {
 
         {/* ══ SCOUTING ════════════════════════════════════════════════════════════ */}
         {view === "scouting" && !isViewer && (
-          <ScoutingView fields={fieldLibrary} pests={pestLibrary} tickets={tickets} orgId={currentOrg?.id} userId={session.user.id}
+          <ScoutingView fields={fieldLibrary} pests={pestLibrary} onAddPest={addPestFromScouting} tickets={tickets} orgId={currentOrg?.id} userId={session.user.id}
             canEdit={userRole !== "viewer"} theme={theme} isMobile={isMobile} styles={{ cardT, inp, sel, labelT, softBtnT, addBtnT }}
             showToast={showToast} onMakeTicket={makeTicketFromScouting} onOpenTicket={openTicketById}
             hazards={driftHazards} onHazardsChange={setDriftHazards} />
@@ -4442,7 +4457,7 @@ export default function App() {
           </div>
         )}
         {scoutMode && (
-          <ScoutingForm inline fields={fieldLibrary} pests={pestLibrary} orgId={currentOrg?.id} theme={theme} isMobile={isMobile}
+          <ScoutingForm inline fields={fieldLibrary} pests={pestLibrary} onAddPest={addPestFromScouting} orgId={currentOrg?.id} theme={theme} isMobile={isMobile}
             styles={{ cardT, inp, sel, labelT, softBtnT, addBtnT }} showToast={showToast} onClose={cancelForm}
             hazards={driftHazards} onHazardsChange={setDriftHazards} />
         )}
