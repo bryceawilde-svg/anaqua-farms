@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { supabase } from "./supabaseClient";
 import { PRESSURES } from "./utils/scouting";
+import { AttachmentPicker } from "./Attachments";
 
 
 // "Log scouting": field, pest (from the pest library), pressure, note.
@@ -16,17 +17,19 @@ export default function ScoutingForm({ fields, pests, orgId, theme, isMobile, st
   const [pressure, setPressure] = useState("");
   const [notes, setNotes]       = useState("");
   const [saving, setSaving]     = useState(false);
+  const [attachments, setAttachments] = useState([]);
+  const [uploading, setUploading]     = useState(false);
 
   const field = fields.find(f => f.id === fieldId) || null;
   const q = fieldQ.trim().toLowerCase();
   const fieldMatches = q ? fields.filter(f => (f.name || "").toLowerCase().includes(q)).slice(0, 8) : [];
-  const ready = !!field && !!pest && !!pressure && !saving;
+  const ready = !!field && !!pest && !!pressure && !saving && !uploading;
 
   const save = async () => {
     if (!ready) return;
     setSaving(true);
     const { data, error } = await supabase.from("scouting_observations")
-      .insert({ org_id: orgId, field_id: field.id, pest, pressure, notes: notes.trim() || null })
+      .insert({ org_id: orgId, field_id: field.id, pest, pressure, notes: notes.trim() || null, attachments })
       .select()
       .single();
     setSaving(false);
@@ -37,7 +40,7 @@ export default function ScoutingForm({ fields, pests, orgId, theme, isMobile, st
     }
     showToast(`Logged ${pest} on ${field.name}`, "success");
     onSaved?.(data);
-    if (inline) { setPest(""); setPressure(""); setNotes(""); return; }
+    if (inline) { setPest(""); setPressure(""); setNotes(""); setAttachments([]); return; }
     onClose();
   };
 
@@ -122,6 +125,12 @@ export default function ScoutingForm({ fields, pests, orgId, theme, isMobile, st
           </div>
         </div>
 
+        <div style={{ marginBottom: 16 }}>
+          {label("Photos")}
+          <AttachmentPicker value={attachments} onChange={setAttachments} orgId={orgId} kind="scouting"
+            theme={theme} isMobile={isMobile} showToast={showToast} onBusyChange={setUploading} />
+        </div>
+
         <div style={{ marginBottom: 18 }}>
           {label("Note")}
           <textarea value={notes} onChange={e => setNotes(e.target.value)} rows={3} placeholder="Optional — where in the field, counts, stage…"
@@ -133,7 +142,7 @@ export default function ScoutingForm({ fields, pests, orgId, theme, isMobile, st
           <button onClick={save} disabled={!ready} style={{
             flex: 1, padding: 14, borderRadius: 13, border: "none", fontSize: 15, fontWeight: 700, fontFamily: "inherit",
             cursor: ready ? "pointer" : "default", background: ready ? theme.header : theme.fill, color: ready ? "#fff" : theme.mut,
-          }}>{saving ? "Saving…" : "Save"}</button>
+          }}>{saving ? "Saving…" : uploading ? "Uploading…" : "Save"}</button>
         </div>
       </>
   );

@@ -4,6 +4,8 @@ import { fmtAcres, fmtAcresShort, fmtTankVol, fmtGpa, fmtTemp, fmtWindSpeed, are
 import { parseCSV, csvCell } from "./utils/csv";
 import FieldMapPicker from "./FieldMapPicker";
 import FieldFilter from "./FieldFilter";
+import { AttachmentPicker, AttachmentStrip } from "./Attachments";
+import { attachmentList } from "./utils/attachments";
 import { EMPTY_FIELD_FILTERS, makeFieldFilter, countFieldFilters, lastSprayedByField, sprayedDaysAgo, lastProductByField, daysAgo } from "./fieldFilters";
 import BoundaryAssignMap from "./BoundaryAssignMap";
 import ApplicatorView from "./ApplicatorView";
@@ -1855,6 +1857,7 @@ function normalizeTicket(tk) {
     nonLicensedApplicant:     tk.non_licensed_applicant     || tk.nonLicensedApplicant      || "",
     team_view:                tk.team_view                  ?? false,
     queue_status:             effectiveQueueStatus(tk),
+    attachments:              attachmentList(tk.attachments),
     totalAcres:               tk.total_acres                || tk.totalAcres                || "0",
     fullLoads:                tk.full_loads                 || tk.fullLoads                 || "—",
     partialAcres:             tk.partial_acres              || tk.partialAcres              || null,
@@ -2070,6 +2073,7 @@ export default function App() {
     licensedApplicantLicense: lic?.license || "",
     nonLicensedApplicant: "",
     notes: "",
+    attachments: [],
     chemRows: [],
     };
   };
@@ -2794,6 +2798,7 @@ export default function App() {
 
   const saveTicket = async () => {
     if (isSaving) return null;
+    if (attachBusy) { showToast("Wait for the photos to finish uploading, then save."); return null; }
     setIsSaving(true);
     const missing = [
       !form.selectedFields.length               && "Fields",
@@ -2913,6 +2918,7 @@ export default function App() {
       chem_rows:                  t.chemRows,
       field_schedule:             t.fieldSchedule,
       queue_status:               t.queue_status,
+      attachments:                t.attachments || [],
     });
 
     // The phone sometimes never hears back even though the save went through, which left
@@ -3518,9 +3524,9 @@ export default function App() {
   const [editingChemId,   setEditingChemId]   = useState(null);
   const [editChemDraft,   setEditChemDraft]   = useState({});
   const [addChemOpen,     setAddChemOpen]     = useState(false);
-  const [cabScoutOpen,    setCabScoutOpen]    = useState(false);  // "Log scouting" from the cab
   // The + button's page has a Ticket / Scouting switch at the top; it starts on Ticket each time.
   const [newMode,         setNewMode]         = useState("ticket");
+  const [attachBusy,      setAttachBusy]      = useState(false);  // a ticket photo is uploading
   useEffect(() => { if (view !== "form") setNewMode("ticket"); }, [view]);
   const scoutMode = view === "form" && !editingId && newMode === "scout";
 
@@ -4046,7 +4052,9 @@ export default function App() {
     const crops = [...new Set(selectedFields.map(f => f.crop).filter(Boolean))];
     const pests = [];
     for (const o of obs) if (!pests.some(p => p.toLowerCase() === o.pest.trim().toLowerCase())) pests.push(o.pest.trim());
-    setForm({ ...blank(), selectedFields, crop: crops.length === 1 ? crops[0] : "", targetPest: pests });
+    // Photos from the scouting come along, so the cab sees what was found.
+    const attachments = obs.flatMap(o => attachmentList(o.attachments));
+    setForm({ ...blank(), selectedFields, crop: crops.length === 1 ? crops[0] : "", targetPest: pests, attachments });
     setEditingId(null);
     setView("form");
   };
@@ -4308,16 +4316,6 @@ export default function App() {
         )}
 
         {/* ══ APPLICATOR VIEW ══════════════════════════════════════════════════════ */}
-        {view === "applicator" && !cabDetailOpen && (
-          <button onClick={() => setCabScoutOpen(true)} style={{
-            width:"100%", border:`1.5px dashed ${theme.dash}`, borderRadius:13, padding:12, marginBottom:10,
-            background: theme.card, color: theme.onGreen, fontSize:14, fontWeight:800, cursor:"pointer", fontFamily:"inherit",
-          }}>+ Log scouting</button>
-        )}
-        {cabScoutOpen && (
-          <ScoutingForm fields={fieldLibrary} pests={pestLibrary} orgId={currentOrg?.id} theme={theme} isMobile={isMobile}
-            styles={{ cardT, inp, sel, labelT, softBtnT, addBtnT }} showToast={showToast} onClose={() => setCabScoutOpen(false)} />
-        )}
         {view === "applicator" && (
           <ApplicatorView
             tickets={tickets.filter(t => t.team_view).slice().reverse()}
@@ -4834,6 +4832,12 @@ export default function App() {
                 <textarea value={form.notes} onChange={e => set("notes",e.target.value)} placeholder="Optional…"
                   style={{ width:"100%", minHeight: isMobile ? 74 : 64, boxSizing:"border-box", resize:"vertical", border:`1.5px solid ${theme.inputLine}`, borderRadius:12, padding:"11px 12px", fontSize: isMobile ? 16 : 14, color:theme.ink, background:theme.input, fontFamily:"inherit", lineHeight:1.45, outline:"none" }}
                 />
+              </div>
+              <div style={{ marginTop: 12 }}>
+                <label style={{ ...labelT, marginBottom: 7 }}>Photos & maps</label>
+                <AttachmentPicker value={form.attachments || []} onChange={(next) => set("attachments", next)}
+                  orgId={currentOrg?.id} kind="tickets" theme={theme} isMobile={isMobile} showToast={showToast} onBusyChange={setAttachBusy}
+                  hint="Field photos, drone maps or a prescription PDF — the applicator sees them in the cab." />
               </div>
             </div>
 
@@ -5823,6 +5827,12 @@ export default function App() {
                         }}>
                           {!isMobile && <div style={{ fontSize:10, fontWeight:700, letterSpacing:"0.08em", color: theme.mut, marginBottom:3 }}>NOTES</div>}
                           {t.notes}
+                        </div>
+                      )}
+                      {attachmentList(t.attachments).length > 0 && (
+                        <div style={{ marginBottom:14 }}>
+                          {!isMobile && <div style={{ fontSize:10, fontWeight:700, letterSpacing:"0.08em", color: theme.mut }}>PHOTOS & MAPS</div>}
+                          <AttachmentStrip items={attachmentList(t.attachments)} theme={theme} />
                         </div>
                       )}
                       </div>
