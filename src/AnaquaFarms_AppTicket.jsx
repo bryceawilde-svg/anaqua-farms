@@ -22,6 +22,7 @@ import JSZip from "jszip";
 import * as shapefile from "shapefile";
 import { QRCodeSVG } from "qrcode.react";
 import { buildTheme, ACCENTS, DEFAULT_THEME } from "./utils/theme";
+import { trialDaysLeft, aiErrorMessage } from "./utils/plan";
 import Landing from "./Landing";
 
 // ── Constants ──────────────────────────────────────────────────────────────────
@@ -2016,6 +2017,24 @@ export default function App() {
   const noteT = { fontSize:12.5, color: theme.ink2, lineHeight:1.45 };
   // Mobile secondary button (Rename, Cancel, CSV…).
   const softBtnT = { background: theme.fill, color: theme.ink2, border:"none", borderRadius:10, padding:"8px 13px", cursor:"pointer", fontSize:13, fontWeight:700, whiteSpace:"nowrap", fontFamily:"inherit" };
+  // A Pro feature on the free plan: shown as it is, grayed out and unclickable,
+  // under a strip that says it's Pro and how to get it. `inert` also keeps it out
+  // of keyboard focus. Opacity only (no filter) so fixed-position children inside
+  // still place against the viewport.
+  const proStrip = (
+    <div style={{ display:"flex", alignItems:"center", justifyContent:"space-between", gap:10, flexWrap:"wrap",
+      background: theme.tintGreen, color: theme.onGreen, borderRadius:12, padding:"8px 12px", marginBottom:8, fontSize:13, fontWeight:700 }}>
+      <span>🔒 Pro feature</span>
+      <a href="mailto:bryce@boomlog.app?subject=Upgrade%20to%20BoomLog%20Pro"
+        style={{ color: theme.onGreen, fontWeight:800, textDecoration:"underline" }}>Contact us to upgrade</a>
+    </div>
+  );
+  const proLock = (node, noStrip = false) => isPro ? node : (
+    <div style={{ marginBottom:10 }}>
+      {!noStrip && proStrip}
+      <div inert aria-disabled="true" style={{ opacity:0.45, pointerEvents:"none", userSelect:"none" }}>{node}</div>
+    </div>
+  );
   // Mobile status badge (import review: auto / suggested / new / add / replace …).
   const badgeT = (bg, fg) => ({ background:bg, color:fg, borderRadius:6, padding:"2px 8px", fontSize:11, fontWeight:700, whiteSpace:"nowrap" });
   // Mobile 32px delete (×) button on library cards; theme red so it reads in dark mode.
@@ -2177,7 +2196,7 @@ export default function App() {
     const { data, error } = await supabase.functions.invoke("ai-assistant", {
       body: { action, ...payload },
     });
-    if (error) throw new Error(error.message);
+    if (error) throw new Error(await aiErrorMessage(error));
     return JSON.parse(data.result);
   }
 
@@ -2202,7 +2221,7 @@ export default function App() {
     if (!session) return;
     // Fast path: check for active membership without claiming first (saves one RPC round-trip for existing users)
     supabase.from("org_memberships")
-      .select("org_id, role, organizations(id, name, plan, features, unit_system, farm_zip, farm_lat, farm_lng, crops, timezone, posting_contacts)")
+      .select("org_id, role, organizations(id, name, plan, trial_ends_at, features, unit_system, farm_zip, farm_lat, farm_lng, crops, timezone, posting_contacts)")
       .eq("user_id", session.user.id)
       .eq("status", "active")
       .limit(1)
@@ -2215,7 +2234,7 @@ export default function App() {
           // No active org — claim pending invites (new user or invite recipient) then re-check
           await supabase.rpc("claim_pending_invites");
           const { data: claimed } = await supabase.from("org_memberships")
-            .select("org_id, role, organizations(id, name, plan, features, unit_system, farm_zip, farm_lat, farm_lng, crops, timezone, posting_contacts)")
+            .select("org_id, role, organizations(id, name, plan, trial_ends_at, features, unit_system, farm_zip, farm_lat, farm_lng, crops, timezone, posting_contacts)")
             .eq("user_id", session.user.id)
             .eq("status", "active")
             .limit(1)
@@ -2376,7 +2395,11 @@ export default function App() {
     showToast("Password updated.", "success");
   }
 
-  const isPro      = currentOrg?.plan === "pro";
+  // Pro features are on for a paid Pro plan or during a new farm's 30-day trial.
+  // The database and the ai-assistant function apply the same rule.
+  const isPaidPro  = currentOrg?.plan === "pro";
+  const trialLeft  = isPaidPro ? 0 : trialDaysLeft(currentOrg);
+  const isPro      = isPaidPro || trialLeft > 0;
   const isOwner    = userRole === "owner";
   const isViewer   = userRole === "viewer" || userRole === "applicator";
   const isMetric   = currentOrg?.unit_system === "metric";
@@ -2512,7 +2535,7 @@ export default function App() {
         // The advisor looks up the operation's records itself, scoped by the user's login
         body: { action: "advisor", question, history },
       });
-      if (error) throw new Error(error.message);
+      if (error) throw new Error(await aiErrorMessage(error));
       const parsed = JSON.parse(data.result);
       setChatMessages(prev => [...prev, { role: "assistant", content: parsed.answer ?? "No response received." }]);
     } catch (e) {
@@ -3573,7 +3596,7 @@ export default function App() {
         const { data, error } = await supabase.functions.invoke("ai-assistant", {
           body: { action: "scan-label", imageBase64, mediaType, crops },
         });
-        if (error) throw new Error(error.message);
+        if (error) throw new Error(await aiErrorMessage(error));
         const parsed = JSON.parse(data.result);
         const filledName = parsed.name || "";
         const filledEpa  = parsed.epa  || "";
@@ -4344,7 +4367,10 @@ export default function App() {
         )}
 
         {/* ══ APPLICATOR VIEW ══════════════════════════════════════════════════════ */}
-        {view === "applicator" && (
+        {view === "applicator" && !isPro && (
+          <div style={{ padding: isMobile ? "14px 14px 0" : "0 0 4px" }}>{proStrip}</div>
+        )}
+        {view === "applicator" && proLock(
           <ApplicatorView
             tickets={tickets.filter(t => t.team_view).slice().reverse()}
             fieldLibrary={fieldLibrary}
@@ -4372,7 +4398,7 @@ export default function App() {
             topInset={isMobile ? headerH : 0}
             bottomInset={isMobile && !isViewer ? "calc(58px + max(22px, env(safe-area-inset-bottom)))" : "env(safe-area-inset-bottom)"}
           />
-        )}
+        , true)}
 
         {/* ══ NEW: Ticket / Scouting switch ══════════════════════════════════════ */}
         {view === "form" && !editingId && (
@@ -5628,11 +5654,12 @@ export default function App() {
                     <span style={{ display:"flex", justifyContent:"flex-end" }}>
                       {isOwner && !allDates ? (
                         <button
-                          onClick={e => { e.stopPropagation(); toggleTeamView(t.id, t.team_view); }}
-                          title={t.team_view ? "In cab queue — click to remove" : "Add to cab queue"}
+                          disabled={!isPro}
+                          onClick={e => { e.stopPropagation(); if (isPro) toggleTeamView(t.id, t.team_view); }}
+                          title={!isPro ? "Cab queue — Pro feature" : t.team_view ? "In cab queue — click to remove" : "Add to cab queue"}
                           aria-label={t.team_view ? "Remove from cab queue" : "Add to cab queue"}
                           style={{
-                            width:30, height:30, borderRadius:9, border:"none", cursor:"pointer", padding:0,
+                            width:30, height:30, borderRadius:9, border:"none", cursor: isPro ? "pointer" : "not-allowed", padding:0, opacity: isPro ? 1 : 0.4,
                             background: t.team_view ? theme.green : theme.fill,
                             color:      t.team_view ? "#fff"      : theme.ink2,
                             display:"flex", alignItems:"center", justifyContent:"center",
@@ -5656,14 +5683,15 @@ export default function App() {
                       : { padding:"4px 18px 18px 82px" }}>
                       {isMobile && isOwner && !allDates && (
                         <button
-                          onClick={() => toggleTeamView(t.id, t.team_view)}
+                          disabled={!isPro}
+                          onClick={() => { if (isPro) toggleTeamView(t.id, t.team_view); }}
                           style={{
-                            width:"100%", padding:9, borderRadius:11, border:"none", cursor:"pointer",
+                            width:"100%", padding:9, borderRadius:11, border:"none", cursor: isPro ? "pointer" : "not-allowed", opacity: isPro ? 1 : 0.4,
                             marginBottom:9, fontSize:13, fontWeight:700,
                             background: t.team_view ? theme.tintGreen : theme.header,
                             color: t.team_view ? theme.onGreen : "#fff",
                           }}
-                        >{t.team_view ? "✓ In cab queue" : "+ Add to cab queue"}</button>
+                        >{!isPro ? "🔒 Add to cab queue — Pro" : t.team_view ? "✓ In cab queue" : "+ Add to cab queue"}</button>
                       )}
 
                       {/* Summary row */}
@@ -8244,8 +8272,8 @@ export default function App() {
               </div>
             </div>
 
-            {/* Field re-entry posting (public QR) */}
-            {isOwner && (
+            {/* Field re-entry posting (public QR) — Pro */}
+            {isOwner && proLock(
               <div style={{ ...cardT, padding: isMobile ? "10px 12px" : "14px 18px", marginBottom:10 }}>
                 <div style={{ ...sectionTitleT, marginBottom:6 }}>Field re-entry posting</div>
                 <div style={{ ...noteT, marginBottom:12 }}>
@@ -8394,8 +8422,8 @@ export default function App() {
               </div>
             )}
 
-            {/* Sheets export token */}
-            {isOwner && (
+            {/* Sheets export token — Pro */}
+            {isOwner && proLock(
               <div style={{ ...cardT, padding: isMobile ? "10px 12px" : "14px 18px", marginBottom:10 }}>
                 <div style={{ ...sectionTitleT, marginBottom:6 }}>Sheets export</div>
                 <div style={{ ...noteT, marginBottom:12 }}>
@@ -8597,12 +8625,14 @@ export default function App() {
                 <div>
                   <div style={{ ...sectionTitleT, marginBottom:2 }}>Organization Plan</div>
                   <div style={{ fontSize: isMobile ? 12 : 11, color: theme.mut }}>
-                    {currentOrg?.plan === "pro" ? "⭐ Pro — all members have Pro access" : "Basic — upgrade to give all members Pro access"}
+                    {isPaidPro ? "⭐ Pro — all members have Pro access"
+                      : trialLeft > 0 ? `⭐ Pro trial — ${trialLeft} day${trialLeft === 1 ? "" : "s"} left. AI tools are capped at 25 requests a day during the trial. After it ends, Pro features lock and every record stays.`
+                      : "Free — upgrade to give all members Pro access"}
                   </div>
                 </div>
                 {/* Plan changes are server-side only (Stripe webhook). Until Stripe is
                     wired, upgrades go through email. */}
-                {currentOrg?.plan !== "pro" && (
+                {!isPaidPro && (
                   <a href="mailto:bryce@boomlog.app?subject=Upgrade%20to%20BoomLog%20Pro"
                     style={{ ...softBtnT, background: theme.green, color:"#fff", textDecoration:"none" }}>
                     Contact us to upgrade
@@ -8696,8 +8726,8 @@ export default function App() {
               )}
             </div>
 
-            {/* Invite form — owner only */}
-            {isOwner && (
+            {/* Invite form — owner only, Pro */}
+            {isOwner && proLock(
               <div style={{ ...cardT, padding: isMobile ? "10px 12px" : "14px 18px" }}>
                 <div style={sectionTitleT}>Invite Someone</div>
                 <div style={{ ...noteT, marginBottom:12 }}>
@@ -8758,9 +8788,15 @@ export default function App() {
               </div>
             )}
 
-            {/* Reporting */}
+            {/* Reporting — the TDA report of every record is free; date ranges and CSV are Pro */}
             <div style={{...cardT, padding: isMobile ? "10px 12px" : "14px 18px", marginTop:12}}>
               <div style={sectionTitleT}>Reports</div>
+              {!isPro && (
+                <div style={{ ...noteT, marginBottom:8 }}>
+                  The TDA report of all your records is free. Date ranges and CSV export are Pro.
+                </div>
+              )}
+              {proLock(
               <div style={{ display:"flex", alignItems:"center", gap:4, marginBottom:8 }}>
                 <input type="date" value={tdaFrom} onChange={e=>setTdaFrom(e.target.value)}
                   style={isMobile ? { ...inp, padding:"8px 8px", flex:1, minWidth:0 } : { border:`1.5px solid ${theme.line}`, borderRadius:5, padding:"6px 6px", fontSize:13, fontFamily:"inherit", flex:1, minWidth:0 }}
@@ -8770,13 +8806,16 @@ export default function App() {
                   style={isMobile ? { ...inp, padding:"8px 8px", flex:1, minWidth:0 } : { border:`1.5px solid ${theme.line}`, borderRadius:5, padding:"6px 6px", fontSize:13, fontFamily:"inherit", flex:1, minWidth:0 }}
                   title="Report to date"/>
               </div>
+              )}
               <div style={{ display:"flex", gap:8 }}>
-                <button onClick={() => downloadCSV(tickets, currentOrg?.name, isMetric, chemicals)} disabled={!tickets.length} style={{
-                  ...softBtnT, flex:1, padding:"13px 0", fontSize:14, color: theme.ink, opacity: tickets.length ? 1 : 0.5,
-                  cursor: tickets.length ? "pointer" : "default",
-                }}>CSV</button>
+                <button onClick={() => isPro && downloadCSV(tickets, currentOrg?.name, isMetric, chemicals)} disabled={!tickets.length || !isPro}
+                  title={isPro ? undefined : "CSV export — Pro feature"} style={{
+                  ...softBtnT, flex:1, padding:"13px 0", fontSize:14, color: theme.ink, opacity: tickets.length && isPro ? 1 : 0.45,
+                  cursor: tickets.length && isPro ? "pointer" : "not-allowed",
+                }}>{isPro ? "CSV" : "🔒 CSV"}</button>
                 <button onClick={() => {
-                  const filtered = tickets.filter(t => {
+                  // Free: every record. Pro: the chosen date range.
+                  const filtered = !isPro ? tickets : tickets.filter(t => {
                     const fs = t.fieldSchedule || [];
                     const appDate = fs.find(s => s.actualDateEnd)?.actualDateEnd
                                  || fs.find(s => s.actualDateStart)?.actualDateStart;

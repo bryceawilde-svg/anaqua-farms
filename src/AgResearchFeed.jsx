@@ -1,4 +1,5 @@
 import { useState, useCallback, useEffect, useRef } from "react";
+import { aiErrorMessage } from "./utils/plan";
 import { supabase } from "./supabaseClient";
 
 const CROPS = ["All", "Cotton", "Corn", "Soybean", "Sorghum"];
@@ -121,7 +122,7 @@ export default function AgResearchFeed() {
       const { data, error: fnErr } = await supabase.functions.invoke("ai-assistant", {
         body: { action: "research", crop, topicId },
       });
-      if (fnErr) throw fnErr;
+      if (fnErr) throw new Error(await aiErrorMessage(fnErr));
       const parsed = JSON.parse(data.result);
       if (!Array.isArray(parsed)) {
         throw new Error(parsed?.error || "Unexpected response from server");

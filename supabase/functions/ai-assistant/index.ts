@@ -142,6 +142,9 @@ async function runRecordQuery(db: any, input: QueryInput): Promise<{ content: st
   return { content: json };
 }
 
+// AI requests a farm on its Pro trial can make in any 24 hours. Paid Pro is unlimited.
+const TRIAL_AI_PER_DAY = 25;
+
 const CORS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
@@ -163,8 +166,10 @@ Deno.serve(async (req) => {
   const { action, ...payload } = body as { action: string; [key: string]: unknown };
 
   // Every AI action is a Pro feature: the caller must be signed in and an active
-  // member of an organization whose plan is pro. organizations.plan is server-only,
-  // so reading it with the caller's own login can't be spoofed.
+  // member of an organization whose plan is pro, or whose 30-day Pro trial is still
+  // running. organizations.plan and trial_ends_at are server-only, so reading them
+  // with the caller's own login can't be spoofed. Paid Pro is unlimited; a trial
+  // gets TRIAL_AI_PER_DAY requests a day, counted in ai_usage.
   const authed = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_ANON_KEY")!, {
     global: { headers: { Authorization: req.headers.get("Authorization") ?? "" } },
     auth: { persistSession: false },
@@ -175,17 +180,42 @@ Deno.serve(async (req) => {
       status: 401, headers: { ...CORS, "Content-Type": "application/json" },
     });
   }
-  const { data: proOrgs } = await authed
+  const { data: memberships } = await authed
     .from("org_memberships")
-    .select("org_id, organizations!inner(plan)")
+    .select("org_id, organizations!inner(plan, trial_ends_at)")
     .eq("user_id", user.id)
-    .eq("status", "active")
-    .eq("organizations.plan", "pro")
-    .limit(1);
-  if (!proOrgs?.length) {
-    return new Response(JSON.stringify({ error: "Pro plan required" }), {
+    .eq("status", "active");
+  const now = Date.now();
+  // deno-lint-ignore no-explicit-any
+  const orgs = (memberships || []).map((m: any) => ({ id: m.org_id, ...m.organizations }));
+  const paid = orgs.find(o => o.plan === "pro");
+  const trial = paid ? null : orgs.find(o => o.trial_ends_at && Date.parse(o.trial_ends_at) > now);
+  if (!paid && !trial) {
+    return new Response(JSON.stringify({ error: "AI tools are part of BoomLog Pro. Contact us to upgrade." }), {
       status: 403, headers: { ...CORS, "Content-Type": "application/json" },
     });
+  }
+  if (trial) {
+    const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
+      auth: { persistSession: false },
+    });
+    const since = new Date(now - 24 * 60 * 60 * 1000).toISOString();
+    const { count, error: countErr } = await admin
+      .from("ai_usage")
+      .select("id", { count: "exact", head: true })
+      .eq("org_id", trial.id)
+      .gte("created_at", since);
+    if (countErr) {
+      return new Response(JSON.stringify({ error: "Could not check AI usage. Try again." }), {
+        status: 500, headers: { ...CORS, "Content-Type": "application/json" },
+      });
+    }
+    if ((count ?? 0) >= TRIAL_AI_PER_DAY) {
+      return new Response(JSON.stringify({
+        error: `Your Pro trial includes ${TRIAL_AI_PER_DAY} AI requests a day, and today's are used. They refill over the next 24 hours, or contact us to upgrade.`,
+      }), { status: 429, headers: { ...CORS, "Content-Type": "application/json" } });
+    }
+    await admin.from("ai_usage").insert({ org_id: trial.id, user_id: user.id, action: String(action) });
   }
   let systemPrompt: string;
   let userMessage: string;
