@@ -2152,8 +2152,6 @@ export default function App() {
     };
   };
   const [form,        setForm]        = useState(blank());
-  // Held fields split off for drift, each group saved as its own ticket after this one.
-  const [pendingSplits, setPendingSplits] = useState([]);
   const [fieldSearch,     setFieldSearch]     = useState("");
   const [fieldCropFilter, setFieldCropFilter] = useState("");
   // Field Library: name search, and the crop-season panel folded away on phones
@@ -3086,18 +3084,6 @@ export default function App() {
     showToast(`Ticket #${String(assignedTicketNumber || "").padStart(3, "0")} ${isEdit ? "updated" : "saved"}`, "success");
 
     rememberLastUsed(finalTicket);
-    // Drift split: open the next group of held fields as a new ticket with the same mix.
-    if (pendingSplits.length) {
-      const [next, ...rest] = pendingSplits;
-      // eslint-disable-next-line no-unused-vars
-      const { id: _i, ticketNumber: _n, ticket_number: _tn, fieldSchedule: _fs, field_schedule: _fs2, queue_status: _q, team_view: _tv, ...base } = form;
-      setForm({ ...base, selectedFields: next.fields, waitWinds: next.winds });
-      setPendingSplits(rest);
-      setEditingId(null);
-      setAcresOverride(""); setShowAcresInput(false);
-      showToast(`Ticket #${String(assignedTicketNumber || "").padStart(3, "0")} saved. Now save the held fields: waiting for a ${windList(next.winds) || "better"} wind.`, "success");
-      return assignedTicketNumber;
-    }
     setForm(blank());
     setManualTank(false);
     setManualGpa(false);
@@ -4211,7 +4197,7 @@ export default function App() {
     setEditingId(null);
     setView("form");
   };
-  const newTicket = () => { setForm(blank()); setEditingId(null); setPendingSplits([]); setView("form"); };
+  const newTicket = () => { setForm(blank()); setEditingId(null); setView("form"); };
   const deleteEditingTicket = async () => {
     if (!window.confirm("Delete this ticket? This cannot be undone.")) return;
     const { error } = await supabase.from("tickets").delete().eq("id", editingId);
@@ -4220,7 +4206,7 @@ export default function App() {
     setForm(blank()); setEditingId(null); setManualTank(false);
     setView("log");
   };
-  const cancelForm = () => { setForm(blank()); setEditingId(null); setPendingSplits([]); setManualTank(false); setManualGpa(false); setAcresOverride(""); setShowAcresInput(false); setView("log"); };
+  const cancelForm = () => { setForm(blank()); setEditingId(null); setManualTank(false); setManualGpa(false); setAcresOverride(""); setShowAcresInput(false); setView("log"); };
   const deskPage = scoutMode ? ["Log Scouting", "Field observation · pest and pressure"]
     : view === "form" ? [editingId ? "Edit Ticket" : "New Ticket",
         editingId ? `Editing · No. ${String(tickets.find(t => t.id === editingId)?.ticketNumber || "").padStart(3, "0")}` : `Draft · No. ${nextTicketNo}`]
@@ -4802,7 +4788,7 @@ export default function App() {
                   });
                   const limited = items.filter(x => x.good.length < DIRS.length)
                     .map(x => ({ field: x.field, risk: x.hz.filter(h => DIRS.some(w => hazardsAtRiskFor([h], w, mix).length)), good: x.good }));
-                  if (!limited.length && !waiting && !pendingSplits.length) return null;
+                  if (!limited.length && !waiting) return null;
                   const anyWind = items.filter(x => x.good.length === DIRS.length).map(x => x.field);
                   // Fields the wind right now allows come out first, as one group; the rest are
                   // grouped by a wind they share (grouping them all together could bury a field
@@ -4810,24 +4796,10 @@ export default function App() {
                   const nowItems = nowWind ? limited.filter(x => x.good.includes(nowWind.dir)) : [];
                   const nowGroups = nowItems.length ? [{ winds: [nowWind.dir], items: nowItems, now: true }] : [];
                   const laterGroups = groupByWind(nowWind ? limited.filter(x => !x.good.includes(nowWind.dir)) : limited);
-                  const groups = [...nowGroups, ...laterGroups];
                   const acres = (fs) => fs.reduce((sum, f) => sum + (parseFloat(f.acres) || 0), 0).toFixed(0);
                   const nowOk = nowWind && nowWind.speed >= SPRAY_MPH.min && nowWind.speed <= SPRAY_MPH.max;
                   const goesNow = (g) => !!g.now;
                   const windows = (winds) => windHours && winds.length ? sprayWindows(windHours, winds) : null;
-                  const canSplit = !waiting && groups.length > 0 && (anyWind.length + nowGroups.length > 0 ? laterGroups.length > 0 : groups.length > 1);
-                  const split = () => {
-                    const toTicket = (g) => ({ fields: g.items.map(x => x.field), winds: g.winds });
-                    const keep = [...anyWind, ...nowGroups.flatMap(g => g.items.map(x => x.field))];
-                    if (keep.length) {
-                      setForm(f => ({ ...f, selectedFields: keep, waitWinds: [] }));
-                      setPendingSplits(laterGroups.map(toTicket));
-                    } else {
-                      setForm(f => ({ ...f, selectedFields: toTicket(groups[0]).fields, waitWinds: groups[0].winds }));
-                      setPendingSplits(groups.slice(1).map(toTicket));
-                    }
-                    setAcresOverride(""); setShowAcresInput(false);
-                  };
                   const windowLines = (winds) => {
                     const w = windows(winds);
                     if (!w) return null;
@@ -4888,31 +4860,10 @@ export default function App() {
                             </div>
                           );
                         })}
-                        {canSplit && (
-                          <button type="button" onClick={split}
-                            style={{ padding:"11px 14px", borderRadius:11, border:"none", background: theme.header || theme.green, color:"#fff", fontWeight:800, fontSize:13.5, cursor:"pointer", fontFamily:"inherit" }}>
-                            {(() => {
-                              const keep = anyWind.length + nowGroups.length > 0;
-                              const n = keep ? laterGroups.length : groups.length - 1;
-                              return `Split: ${keep ? "keep what can go now, " : ""}move the rest to ${n > 1 ? `${n} new tickets` : "a new ticket"}`;
-                            })()}
-                          </button>
-                        )}
                         {!windHours && (
                           <div style={{ fontSize:11.5, color: theme.mut }}>Forecast unavailable right now — spray windows will show when the phone is online.</div>
                         )}
                       </>)}
-                      {pendingSplits.length > 0 && (
-                        <div style={{ background: theme.tintBlue, color: theme.blue, borderRadius:11, padding:"9px 11px", fontWeight:700 }}>
-                          After you save, {pendingSplits.length === 1 ? "a ticket" : `${pendingSplits.length} tickets`} for the held fields will open with the same mix
-                          ({pendingSplits.map(p => `${p.fields.length} field${p.fields.length > 1 ? "s" : ""}, ${windList(p.winds) || "no"} wind`).join("; ")}).
-                          <button type="button" onClick={() => {
-                              setForm(f => ({ ...f, selectedFields: [...f.selectedFields, ...pendingSplits.flatMap(p => p.fields)], waitWinds: [] }));
-                              setPendingSplits([]);
-                            }}
-                            style={{ marginLeft:6, background:"none", border:"none", color: theme.blue, textDecoration:"underline", fontWeight:800, cursor:"pointer", fontFamily:"inherit", fontSize:12.5, padding:0 }}>Undo split</button>
-                        </div>
-                      )}
                     </div>
                   );
                 })()}
