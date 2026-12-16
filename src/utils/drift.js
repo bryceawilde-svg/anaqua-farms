@@ -146,3 +146,59 @@ export const groupByWind = (held) => {
 
 // "N, NE or W"
 export const windList = (winds) => winds.length <= 1 ? (winds[0] || "") : `${winds.slice(0, -1).join(", ")} or ${winds[winds.length - 1]}`;
+
+// ── Spray windows from an hourly wind forecast ──────────────────────────────
+// Sprayable speed. Most labels want some wind (no temperature-inversion calm) and
+// no more than about 10 mph; a stricter label still governs.
+export const SPRAY_MPH = { min: 2, max: 10 };
+// Hours counted as spray hours, farm time.
+export const SPRAY_HOURS = { from: 6, to: 20 };
+
+export const compass = (deg) => DIRS[Math.round((((deg % 360) + 360) % 360) / 45) % 8];
+
+// Open-Meteo hourly payload → [{ time: "2026-12-17T07:00", dir: "NE", mph: 6 }]
+export const parseHourly = (hourly) => {
+  const t = hourly?.time || [], d = hourly?.wind_direction_10m || [], s = hourly?.wind_speed_10m || [];
+  return t.map((time, i) => ({ time, dir: d[i] == null ? null : compass(d[i]), mph: s[i] == null ? null : Math.round(s[i]) }))
+    .filter(h => h.dir && h.mph != null);
+};
+
+// Runs of spray hours (from now on) whose wind comes from one of `winds` at a
+// sprayable speed: [{ start, end, dirs: ["N","NE"], lo, hi }], at most `limit`.
+// `end` is the hour after the last good one.
+export const sprayWindows = (hours, winds, { limit = 3, now = new Date() } = {}) => {
+  const ok = (h) => {
+    const hr = Number(h.time.slice(11, 13));
+    return winds.includes(h.dir) && h.mph >= SPRAY_MPH.min && h.mph <= SPRAY_MPH.max
+      && hr >= SPRAY_HOURS.from && hr < SPRAY_HOURS.to;
+  };
+  const nowKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}T${String(now.getHours()).padStart(2, "0")}`;
+  const out = [];
+  let cur = null;
+  for (const h of hours || []) {
+    if (h.time.slice(0, 13) < nowKey) continue;
+    const contiguous = cur && Number(h.time.slice(11, 13)) === Number(cur.last.slice(11, 13)) + 1 && h.time.slice(0, 10) === cur.last.slice(0, 10);
+    if (ok(h)) {
+      if (cur && contiguous) { cur.last = h.time; cur.dirs.add(h.dir); cur.lo = Math.min(cur.lo, h.mph); cur.hi = Math.max(cur.hi, h.mph); }
+      else { if (cur) out.push(cur); cur = { start: h.time, last: h.time, dirs: new Set([h.dir]), lo: h.mph, hi: h.mph }; }
+    } else if (cur) { out.push(cur); cur = null; }
+    if (out.length >= limit) break;
+  }
+  if (cur && out.length < limit) out.push(cur);
+  return out.slice(0, limit).map(w => {
+    const endHr = Number(w.last.slice(11, 13)) + 1;
+    return { start: w.start, end: `${w.last.slice(0, 11)}${String(endHr).padStart(2, "0")}:00`,
+      dirs: DIRS.filter(d => w.dirs.has(d)), lo: w.lo, hi: w.hi };
+  });
+};
+
+// "Thu 7am–1pm · NE 4–8 mph" (Today / Tomorrow for the next two days).
+export const windowLabel = (w, now = new Date()) => {
+  const day = new Date(`${w.start.slice(0, 10)}T12:00`);
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 12);
+  const diff = Math.round((day - today) / 86400000);
+  const dayLabel = diff === 0 ? "Today" : diff === 1 ? "Tomorrow" : day.toLocaleDateString(undefined, { weekday: "short" });
+  const hr = (t) => { const h = Number(t.slice(11, 13)) % 24; return `${h % 12 || 12}${h < 12 ? "am" : "pm"}`; };
+  const mph = w.lo === w.hi ? `${w.lo}` : `${w.lo}–${w.hi}`;
+  return `${dayLabel} ${hr(w.start)}–${hr(w.end)} · ${w.dirs.join("/")} ${mph} mph`;
+};
