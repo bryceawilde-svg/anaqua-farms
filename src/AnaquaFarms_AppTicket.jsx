@@ -2152,9 +2152,8 @@ export default function App() {
     };
   };
   const [form,        setForm]        = useState(blank());
-  // Step 2 after saving: the saved ticket's form, id and number, split by wind on its own page.
-  const [windSplit, setWindSplit] = useState(null);
-  const [splitBusy, setSplitBusy] = useState(false);
+  // Held fields split off for drift, each group saved as its own ticket after this one.
+  const [pendingSplits, setPendingSplits] = useState([]);
   const [fieldSearch,     setFieldSearch]     = useState("");
   const [fieldCropFilter, setFieldCropFilter] = useState("");
   // Field Library: name search, and the crop-season panel folded away on phones
@@ -2270,7 +2269,7 @@ export default function App() {
   const [windHours, setWindHours] = useState(null);
   const farmLatNow = currentOrg?.farm_lat, farmLngNow = currentOrg?.farm_lng;
   useEffect(() => {
-    if ((view !== "form" && view !== "split") || !farmLatNow || !farmLngNow) return;
+    if (view !== "form" || !farmLatNow || !farmLngNow) return;
     let alive = true;
     const url = `https://api.open-meteo.com/v1/forecast?latitude=${farmLatNow}&longitude=${farmLngNow}`
       + `&current=wind_speed_10m,wind_direction_10m&hourly=wind_speed_10m,wind_direction_10m`
@@ -2831,36 +2830,6 @@ export default function App() {
   const selectedEquip = equipment.find(e => e.name === form.equipmentType);
   const acresPerHour  = selectedEquip?.acresPerHour || 75;
 
-  // Wind plan for a set of fields and a mix: fields good in any wind, fields the wind right
-  // now allows (one group), and the rest grouped by a wind they share. Fields that can go
-  // now come out first, so they aren't buried in a group waiting for another wind.
-  const windPlan = (fields, chemRows) => {
-    const mix = (chemRows || []).filter(r => r.chemId).map(r => chemicals.find(c => c.id === r.chemId)).filter(Boolean);
-    const items = (fields || []).map(f => {
-      const hz = driftHazards.filter(h => h.field_id === f.id);
-      return { field: f, hz, good: goodWinds(hz, mix) };
-    });
-    const limited = items.filter(x => x.good.length < DIRS.length)
-      .map(x => ({ field: x.field, risk: x.hz.filter(h => DIRS.some(w => hazardsAtRiskFor([h], w, mix).length)), good: x.good }));
-    const anyWind = items.filter(x => x.good.length === DIRS.length).map(x => x.field);
-    const nowItems = nowWind ? limited.filter(x => x.good.includes(nowWind.dir)) : [];
-    const nowGroups = nowItems.length ? [{ winds: [nowWind.dir], items: nowItems, now: true }] : [];
-    const laterGroups = groupByWind(nowWind ? limited.filter(x => !x.good.includes(nowWind.dir)) : limited);
-    return { mix, limited, anyWind, nowGroups, laterGroups, groups: [...nowGroups, ...laterGroups] };
-  };
-  // The next forecast spray windows for a set of winds.
-  const windowLines = (winds) => {
-    const w = windHours && winds?.length ? sprayWindows(windHours, winds) : null;
-    if (!w) return null;
-    return (
-      <div style={{ marginTop:5, fontSize:12, color: theme.ink2 }}>
-        {w.length
-          ? <>Next: {w.map((x, k) => <span key={k} style={{ display:"block", fontWeight:700, color: theme.ink }}>{windowLabel(x)}</span>)}</>
-          : <span style={{ fontWeight:700, color: theme.amber }}>No {windList(winds)} wind at {SPRAY_MPH.min}–{SPRAY_MPH.max} mph in the next 5 days</span>}
-      </div>
-    );
-  };
-
   // Convert wind degrees to compass direction
 
   // Stable key of only EPA-having chemical IDs — no-EPA chemicals never trigger AI
@@ -2941,40 +2910,31 @@ export default function App() {
     }, 700);
   }, [chemIdKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Saves the src. Step 2 (split by wind) calls it again with a ready-made form and
-  // the ticket to update (or none for a new one), quietly, without leaving its page.
-  const saveTicket = async (opts) => {
-    const o = opts && !opts.nativeEvent ? opts : {};
-    const quiet = !!o.quiet;
-    const src = o.form || form;
-    const editId = o.form ? (o.editId ?? null) : editingId;
-    const tAcres = o.form ? src.selectedFields.reduce((sum, f) => sum + (parseFloat(f.acres) || 0), 0) : totalAcres;
-    const tAcresDisplay = tAcres > 0 ? tAcres.toFixed(2) : "0";
-    const tAcreLoads = calcTotals({ ...src, totalAcres: tAcres }).acreLoads;
-    if (isSaving && !o.form) return null;
+  const saveTicket = async () => {
+    if (isSaving) return null;
     if (attachBusy) { showToast("Wait for the photos to finish uploading, then save."); return null; }
     setIsSaving(true);
     const missing = [
-      !src.selectedFields.length               && "Fields",
-      src.selectedFields.length && !src.crop  && "Crop / site (set a crop on these fields in Library)",
-      !(Array.isArray(src.targetPest) ? src.targetPest.length : src.targetPest) && "Target pest/weed/disease",
-      !src.equipmentType                       && "Equipment",
-      !src.licensedApplicant                   && "Applicator",
-      !src.tankSize                            && "Tank size",
-      !src.pressure                            && "Pressure",
-      !src.galPerAcre                          && "Gal/acre",
+      !form.selectedFields.length               && "Fields",
+      form.selectedFields.length && !form.crop  && "Crop / site (set a crop on these fields in Library)",
+      !(Array.isArray(form.targetPest) ? form.targetPest.length : form.targetPest) && "Target pest/weed/disease",
+      !form.equipmentType                       && "Equipment",
+      !form.licensedApplicant                   && "Applicator",
+      !form.tankSize                            && "Tank size",
+      !form.pressure                            && "Pressure",
+      !form.galPerAcre                          && "Gal/acre",
     ].filter(Boolean);
     if (missing.length) {
       setIsSaving(false);
       return alert("Please complete the following before saving:\n\n• " + missing.join("\n• "));
     }
-    const { acreLoadsRaw } = calcTotals({ ...src, totalAcres: tAcres });
-    const chemDetails = src.chemRows
+    const { acreLoadsRaw } = calcTotals({ ...form, totalAcres });
+    const chemDetails = form.chemRows
       .filter(r => r.chemId && (r.ratePerAcre || (r.inputMode === "galtank" && r.galPerTank)))
       .map(r => {
         const c = chemicals.find(x => x.id === r.chemId);
         if (!c) return null;
-        const { effRate, isOzUnit, roundQtr, calc } = resolveChemRow(r, c, acreLoadsRaw, src, tAcres);
+        const { effRate, isOzUnit, roundQtr, calc } = resolveChemRow(r, c, acreLoadsRaw, form, totalAcres);
         const fmtFull    = (oz) => roundQtr && isOzUnit ? (fmtOzAsDecimalGal(oz) || "—") : fmtTankAmount(oz, c.unit);
         const partRaw    = r.inputMode === "galtank" ? calc.totalPerTankRaw : calc.partialPerTankRaw;
         const tankFmt    = fmtFull(calc.totalPerTankRaw);
@@ -2995,9 +2955,9 @@ export default function App() {
       }).filter(Boolean);
     // Build new schedule, then restore actual times/weather for fields still on the ticket.
     // Without this, editing a ticket (e.g. removing fields) wipes all recorded start/stop data.
-    const freshSchedule = buildFieldSchedule(src.selectedFields, src.timeStart, acresPerHour);
-    const existingSchedule = editId
-      ? (tickets.find(t => t.id === editId)?.fieldSchedule || [])
+    const freshSchedule = buildFieldSchedule(form.selectedFields, form.timeStart, acresPerHour);
+    const existingSchedule = editingId
+      ? (tickets.find(t => t.id === editingId)?.fieldSchedule || [])
       : [];
     const fieldSchedule = freshSchedule.map(fs => {
       const prev = existingSchedule.find(e => e.id === fs.id);
@@ -3018,25 +2978,25 @@ export default function App() {
     const queueStatus = allFieldsDone ? "completed"
       : anyFieldStarted ? "in_progress"
       : "queued";
-    const computedEnd   = fieldSchedule.length ? fieldSchedule[fieldSchedule.length - 1].timeEnd : src.timeEnd;
-    const mainCalc = calcTotals({ ...src, totalAcres: tAcres });
-    const resolvedEquipType = src.equipmentType === "__other__" ? (src.equipmentTypeCustom || "") : src.equipmentType;
+    const computedEnd   = fieldSchedule.length ? fieldSchedule[fieldSchedule.length - 1].timeEnd : form.timeEnd;
+    const mainCalc = calcTotals({ ...form, totalAcres });
+    const resolvedEquipType = form.equipmentType === "__other__" ? (form.equipmentTypeCustom || "") : form.equipmentType;
     const newTicket = {
-      ...src, totalAcres: tAcresDisplay,
-      chemicals: chemDetails, acreLoads: tAcreLoads, fullLoads: mainCalc.fullLoads,
+      ...form, totalAcres: totalAcresDisplay,
+      chemicals: chemDetails, acreLoads, fullLoads: mainCalc.fullLoads,
       partialLoads: mainCalc.partialLoads,
       partialAcres: mainCalc.partialAcres > 0.01 ? mainCalc.partialAcres.toFixed(1) : null,
-      id: editId || Date.now(),
-      timeStart: src.timeStart, timeEnd: computedEnd || src.timeEnd,
+      id: editingId || Date.now(),
+      timeStart: form.timeStart, timeEnd: computedEnd || form.timeEnd,
       fieldSchedule,
       queue_status: queueStatus,
-      targetPest: Array.isArray(src.targetPest) ? src.targetPest : [],
-      airTemp: src.airTemp, primeBoom: src.primeBoom, flushCleanout: src.flushCleanout,
+      targetPest: Array.isArray(form.targetPest) ? form.targetPest : [],
+      airTemp: form.airTemp, primeBoom: form.primeBoom, flushCleanout: form.flushCleanout,
       equipmentType: resolvedEquipType,
       acresPerHour,
-      licensedApplicant: src.licensedApplicant,
-      licensedApplicantLicense: src.licensedApplicantLicense,
-      nonLicensedApplicant: src.nonLicensedApplicant,
+      licensedApplicant: form.licensedApplicant,
+      licensedApplicantLicense: form.licensedApplicantLicense,
+      nonLicensedApplicant: form.nonLicensedApplicant,
     };
     const dbRow = (t) => ({
       id:                         t.id,
@@ -3082,8 +3042,8 @@ export default function App() {
       promise,
       new Promise(resolve => setTimeout(() => resolve({ timedOut: true }), ms)),
     ]);
-    const isEdit = !!editId;
-    const existingNum = isEdit ? (tickets.find(x => x.id === editId)?.ticketNumber || 0) : null;
+    const isEdit = !!editingId;
+    const existingNum = isEdit ? (tickets.find(x => x.id === editingId)?.ticketNumber || 0) : null;
     const row = {
       ...dbRow(newTicket),
       ...(isEdit ? { ticket_number: existingNum } : {}),
@@ -3094,7 +3054,7 @@ export default function App() {
     try {
       let res = await withTimeout(
         isEdit
-          ? supabase.from("tickets").update(row).eq("id", editId)
+          ? supabase.from("tickets").update(row).eq("id", editingId)
           : supabase.from("tickets").insert(row).select("id, ticket_number").single(),
         15000
       );
@@ -3120,18 +3080,21 @@ export default function App() {
     const finalTicket = { ...newTicket, ticketNumber: assignedTicketNumber };
     // Realtime may also deliver this row; the subscription guard prevents duplicates
     setTickets(prev => isEdit
-      ? prev.map(x => x.id === editId ? finalTicket : x)
+      ? prev.map(x => x.id === editingId ? finalTicket : x)
       : [finalTicket, ...prev.filter(x => x.id !== finalTicket.id)]);
-    if (!quiet) {
-      showToast(`Ticket #${String(assignedTicketNumber || "").padStart(3, "0")} ${isEdit ? "updated" : "saved"}`, "success");
-      rememberLastUsed(finalTicket);
-    }
-    if (quiet) return finalTicket;
-    // Step 2: when some fields can only take certain winds, offer to split the ticket by wind.
-    if (queueStatus === "queued" && windPlan(src.selectedFields, src.chemRows).limited.length) {
-      setWindSplit({ form: { ...src }, id: finalTicket.id, number: assignedTicketNumber });
-      setForm(blank()); setManualTank(false); setManualGpa(false); setAcresOverride(""); setShowAcresInput(false); setEditingId(null);
-      setView("split");
+    showToast(`Ticket #${String(assignedTicketNumber || "").padStart(3, "0")} ${isEdit ? "updated" : "saved"}`, "success");
+
+    rememberLastUsed(finalTicket);
+    // Drift split: open the next group of held fields as a new ticket with the same mix.
+    if (pendingSplits.length) {
+      const [next, ...rest] = pendingSplits;
+      // eslint-disable-next-line no-unused-vars
+      const { id: _i, ticketNumber: _n, ticket_number: _tn, fieldSchedule: _fs, field_schedule: _fs2, queue_status: _q, team_view: _tv, ...base } = form;
+      setForm({ ...base, selectedFields: next.fields, waitWinds: next.winds });
+      setPendingSplits(rest);
+      setEditingId(null);
+      setAcresOverride(""); setShowAcresInput(false);
+      showToast(`Ticket #${String(assignedTicketNumber || "").padStart(3, "0")} saved. Now save the held fields: waiting for a ${windList(next.winds) || "better"} wind.`, "success");
       return assignedTicketNumber;
     }
     setForm(blank());
@@ -4202,7 +4165,7 @@ export default function App() {
   const deskTicketCols = "48px 112px minmax(0,1fr) 72px minmax(0,150px) 60px 96px 34px";
   const queuedCount = tickets.filter(t => t.team_view && t.queue_status !== "completed").length;
   const deskNav = [
-    { key:"log", label:"Tickets", go:() => setView("log"), active: view === "log" || view === "form" || view === "split",
+    { key:"log", label:"Tickets", go:() => setView("log"), active: view === "log" || view === "form",
       icon: navIcon(<><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/></>) },
     { key:"scouting", label:"Scouting", go:() => setView("scouting"), active: view === "scouting",
       icon: navIcon(<><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5M11 8v6M8 11h6"/></>) },
@@ -4247,20 +4210,7 @@ export default function App() {
     setEditingId(null);
     setView("form");
   };
-  const ticketToForm = (t) => ({
-    ...t,
-    targetPest: Array.isArray(t.targetPest) ? t.targetPest : [],
-    chemRows: (t.chemicals || []).map(c => ({
-      id: crypto.randomUUID(),
-      chemId: chemicals.find(x => x.name === c.name)?.id || "",
-      ratePerAcre: c.ratePerAcre,
-      inputMode: c.inputMode || "rate",
-      galPerTank: c.galPerTank || "",
-      roundQtrGal: c.roundQtrGal || false,
-      jug2_5gal: c.jug2_5gal || false,
-    })),
-  });
-  const newTicket = () => { setForm(blank()); setEditingId(null); setView("form"); };
+  const newTicket = () => { setForm(blank()); setEditingId(null); setPendingSplits([]); setView("form"); };
   const deleteEditingTicket = async () => {
     if (!window.confirm("Delete this ticket? This cannot be undone.")) return;
     const { error } = await supabase.from("tickets").delete().eq("id", editingId);
@@ -4269,11 +4219,10 @@ export default function App() {
     setForm(blank()); setEditingId(null); setManualTank(false);
     setView("log");
   };
-  const cancelForm = () => { setForm(blank()); setEditingId(null); setManualTank(false); setManualGpa(false); setAcresOverride(""); setShowAcresInput(false); setView("log"); };
+  const cancelForm = () => { setForm(blank()); setEditingId(null); setPendingSplits([]); setManualTank(false); setManualGpa(false); setAcresOverride(""); setShowAcresInput(false); setView("log"); };
   const deskPage = scoutMode ? ["Log Scouting", "Field observation · pest and pressure"]
     : view === "form" ? [editingId ? "Edit Ticket" : "New Ticket",
         editingId ? `Editing · No. ${String(tickets.find(t => t.id === editingId)?.ticketNumber || "").padStart(3, "0")}` : `Draft · No. ${nextTicketNo}`]
-    : view === "split" ? ["Step 2 · Split by wind", "Optional: one ticket per wind the fields can take"]
     : view === "log" ? ["Tickets", `${currentOrg?.name || "Your farm"} · ${tickets.length} record${tickets.length !== 1 ? "s" : ""}`]
     : view === "scouting" ? ["Scouting", "Open problems by field — crossed off when the field is sprayed for them"]
     : view === "applicator" ? [isViewer ? "Applications" : "Cab", `${queuedCount} queued · live application queue`]
@@ -4313,7 +4262,6 @@ export default function App() {
             <div style={{ fontSize:23, fontWeight:800, letterSpacing:"-0.01em" }}>
               {scoutMode ? "Log Scouting"
                 : view === "form" ? (editingId ? "Edit Ticket" : "New Ticket")
-                : view === "split" ? "Split by wind"
                 : view === "log" ? "Tickets"
                 : view === "scouting" ? "Scouting"
                 : view === "applicator" ? "Cab"
@@ -4328,7 +4276,6 @@ export default function App() {
                 ? (editingId
                     ? `Editing · No. ${String(tickets.find(t=>t.id===editingId)?.ticketNumber || "").padStart(3,"0")}`
                     : `Draft · No. ${String((Math.max(0, ...tickets.map(t=>t.ticketNumber||0)) + 1)).padStart(3,"0")}`)
-                : view === "split" ? "Step 2 · optional"
                 : view === "log" ? `${currentOrg?.name || "Your farm"} · ${tickets.length} record${tickets.length!==1?"s":""}`
                 : view === "applicator" ? `${tickets.filter(t=>t.team_view && t.queue_status !== "completed").length} queued · tap a ticket to spray`
                 : view === "fieldMap" ? "Tap a field to see its spray history"
@@ -4842,17 +4789,132 @@ export default function App() {
                   </div>
                 )}
 
-                {/* A ticket split off in Step 2 shows the wind it waits for and its next windows. */}
-                {(form.waitWinds || []).length > 0 && (
-                  <div style={{ background: theme.tintAmber, border:`1px solid ${theme.amber}`, borderRadius:11, padding:"9px 11px", marginBottom:10, fontSize:12.5 }}>
-                    <div style={{ display:"flex", alignItems:"center", gap:8 }}>
-                      <span style={{ flex:1, fontWeight:800, color: theme.amber }}>⏸ Split for drift · waiting for a {windList(form.waitWinds)} wind</span>
-                      <button type="button" onClick={() => set("waitWinds", [])} title="Clear: no longer waiting"
-                        style={{ background:"none", border:"none", color: theme.mut, fontSize:18, lineHeight:1, cursor:"pointer", padding:2 }}>×</button>
+                {/* Drift risks beside the chosen fields: the fields grouped by the winds they can
+                    be sprayed in, the group the wind right now allows marked, the next forecast
+                    windows for each group, and a split into one ticket per group. */}
+                {(() => {
+                  const mix = (form.chemRows || []).filter(r => r.chemId).map(r => chemicals.find(c => c.id === r.chemId)).filter(Boolean);
+                  const waiting = (form.waitWinds || []).length > 0;
+                  const items = form.selectedFields.map(f => {
+                    const hz = driftHazards.filter(h => h.field_id === f.id);
+                    return { field: f, hz, good: goodWinds(hz, mix) };
+                  });
+                  const limited = items.filter(x => x.good.length < DIRS.length)
+                    .map(x => ({ field: x.field, risk: x.hz.filter(h => DIRS.some(w => hazardsAtRiskFor([h], w, mix).length)), good: x.good }));
+                  if (!limited.length && !waiting && !pendingSplits.length) return null;
+                  const anyWind = items.filter(x => x.good.length === DIRS.length).map(x => x.field);
+                  // Fields the wind right now allows come out first, as one group; the rest are
+                  // grouped by a wind they share (grouping them all together could bury a field
+                  // that can go now inside a group waiting for another wind).
+                  const nowItems = nowWind ? limited.filter(x => x.good.includes(nowWind.dir)) : [];
+                  const nowGroups = nowItems.length ? [{ winds: [nowWind.dir], items: nowItems, now: true }] : [];
+                  const laterGroups = groupByWind(nowWind ? limited.filter(x => !x.good.includes(nowWind.dir)) : limited);
+                  const groups = [...nowGroups, ...laterGroups];
+                  const acres = (fs) => fs.reduce((sum, f) => sum + (parseFloat(f.acres) || 0), 0).toFixed(0);
+                  const nowOk = nowWind && nowWind.speed >= SPRAY_MPH.min && nowWind.speed <= SPRAY_MPH.max;
+                  const goesNow = (g) => !!g.now;
+                  const windows = (winds) => windHours && winds.length ? sprayWindows(windHours, winds) : null;
+                  const canSplit = !waiting && groups.length > 0 && (anyWind.length + nowGroups.length > 0 ? laterGroups.length > 0 : groups.length > 1);
+                  const split = () => {
+                    const toTicket = (g) => ({ fields: g.items.map(x => x.field), winds: g.winds });
+                    const keep = [...anyWind, ...nowGroups.flatMap(g => g.items.map(x => x.field))];
+                    if (keep.length) {
+                      setForm(f => ({ ...f, selectedFields: keep, waitWinds: [] }));
+                      setPendingSplits(laterGroups.map(toTicket));
+                    } else {
+                      setForm(f => ({ ...f, selectedFields: toTicket(groups[0]).fields, waitWinds: groups[0].winds }));
+                      setPendingSplits(groups.slice(1).map(toTicket));
+                    }
+                    setAcresOverride(""); setShowAcresInput(false);
+                  };
+                  const windowLines = (winds) => {
+                    const w = windows(winds);
+                    if (!w) return null;
+                    return (
+                      <div style={{ marginTop:5, fontSize:12, color: theme.ink2 }}>
+                        {w.length
+                          ? <>Next: {w.map((x, k) => <span key={k} style={{ display:"block", fontWeight:700, color: theme.ink }}>{windowLabel(x)}</span>)}</>
+                          : <span style={{ fontWeight:700, color: theme.amber }}>No {windList(winds)} wind at {SPRAY_MPH.min}–{SPRAY_MPH.max} mph in the next 5 days</span>}
+                      </div>
+                    );
+                  };
+                  const box = (tone) => ({ background: tone[0], border:`1px solid ${tone[1]}`, borderRadius:11, padding:"9px 11px" });
+                  const nCount = (fs) => `${fs.length} field${fs.length > 1 ? "s" : ""}, ${acres(fs)} ac`;
+                  return (
+                    <div style={{ display:"flex", flexDirection:"column", gap:7, marginBottom:10, fontSize:12.5, color: theme.ink }}>
+                      {waiting && (
+                        <div style={box([theme.tintAmber, theme.amber])}>
+                          <div style={{ display:"flex", alignItems:"center", gap:8 }}>
+                            <span style={{ flex:1, fontWeight:800, color: theme.amber }}>⏸ Split for drift · waiting for a {windList(form.waitWinds)} wind</span>
+                            <button type="button" onClick={() => set("waitWinds", [])} title="Clear: no longer waiting"
+                              style={{ background:"none", border:"none", color: theme.mut, fontSize:18, lineHeight:1, cursor:"pointer", padding:2 }}>×</button>
+                          </div>
+                          {windowLines(form.waitWinds)}
+                        </div>
+                      )}
+                      {limited.length > 0 && !waiting && (<>
+                        <div style={{ display:"flex", justifyContent:"space-between", alignItems:"baseline", gap:8, flexWrap:"wrap" }}>
+                          <span style={{ fontWeight:800 }}>Drift risks · fields grouped by the winds they can take</span>
+                          {nowWind && (
+                            <span style={{ fontSize:12, fontWeight:700, color: nowOk ? theme.ink2 : theme.amber }}>
+                              Wind now {nowWind.dir} {nowWind.speed} mph{nowOk ? "" : ` · outside ${SPRAY_MPH.min}–${SPRAY_MPH.max} mph`}
+                            </span>
+                          )}
+                        </div>
+                        {anyWind.length > 0 && (
+                          <div style={box([theme.tintGreen, theme.green])}>
+                            <div style={{ fontWeight:800, color: theme.onGreen }}>Any wind · {nCount(anyWind)}</div>
+                            <div style={{ color: theme.ink2, marginTop:2 }}>{anyWind.map(f => f.name).join(", ")}</div>
+                          </div>
+                        )}
+                        {[...nowGroups, ...laterGroups].map((g, gi) => {
+                          const now = goesNow(g);
+                          const fs = g.items.map(x => x.field);
+                          return (
+                            <div key={gi} style={box(now ? [theme.tintGreen, theme.green] : !g.winds.length ? [theme.tintRed, theme.red] : [theme.tintAmber, theme.amber])}>
+                              <div style={{ display:"flex", justifyContent:"space-between", gap:8, alignItems:"baseline", flexWrap:"wrap" }}>
+                                <span style={{ fontWeight:800, color: now ? theme.onGreen : !g.winds.length ? theme.red : theme.amber }}>
+                                  {now ? `OK in this ${nowWind.dir} wind` : g.winds.length ? `${windList(g.winds)} wind` : "No wind works with this mix"} · {nCount(fs)}
+                                </span>
+                                {now && <span style={{ fontWeight:800, color: nowOk ? theme.onGreen : theme.amber }}>{nowOk ? "✓ Can go now" : "✓ Direction OK now"}</span>}
+                              </div>
+                              {g.items.map(({ field, risk }) => (
+                                <div key={field.id} style={{ color: theme.ink2, marginTop:2 }}>
+                                  <b style={{ color: theme.ink }}>{field.name}</b> · {risk.map(h => hazardLine(h, mix)).join(", ")}
+                                </div>
+                              ))}
+                              {!now && windowLines(g.winds)}
+                            </div>
+                          );
+                        })}
+                        {canSplit && (
+                          <button type="button" onClick={split}
+                            style={{ padding:"11px 14px", borderRadius:11, border:"none", background: theme.header || theme.green, color:"#fff", fontWeight:800, fontSize:13.5, cursor:"pointer", fontFamily:"inherit" }}>
+                            {(() => {
+                              const keep = anyWind.length + nowGroups.length > 0;
+                              const n = keep ? laterGroups.length : groups.length - 1;
+                              return `Split: ${keep ? "keep what can go now, " : ""}move the rest to ${n > 1 ? `${n} new tickets` : "a new ticket"}`;
+                            })()}
+                          </button>
+                        )}
+                        {!windHours && (
+                          <div style={{ fontSize:11.5, color: theme.mut }}>Forecast unavailable right now — spray windows will show when the phone is online.</div>
+                        )}
+                      </>)}
+                      {pendingSplits.length > 0 && (
+                        <div style={{ background: theme.tintBlue, color: theme.blue, borderRadius:11, padding:"9px 11px", fontWeight:700 }}>
+                          After you save, {pendingSplits.length === 1 ? "a ticket" : `${pendingSplits.length} tickets`} for the held fields will open with the same mix
+                          ({pendingSplits.map(p => `${p.fields.length} field${p.fields.length > 1 ? "s" : ""}, ${windList(p.winds) || "no"} wind`).join("; ")}).
+                          <button type="button" onClick={() => {
+                              setForm(f => ({ ...f, selectedFields: [...f.selectedFields, ...pendingSplits.flatMap(p => p.fields)], waitWinds: [] }));
+                              setPendingSplits([]);
+                            }}
+                            style={{ marginLeft:6, background:"none", border:"none", color: theme.blue, textDecoration:"underline", fontWeight:800, cursor:"pointer", fontFamily:"inherit", fontSize:12.5, padding:0 }}>Undo split</button>
+                        </div>
+                      )}
                     </div>
-                    {windowLines(form.waitWinds)}
-                  </div>
-                )}
+                  );
+                })()}
 
                 {/* In list mode, chips go above the input; in map mode they go below the map so the map doesn't jump */}
                 {!fieldMapView && form.selectedFields.length > 0 && !fieldReorderMode && (
@@ -5582,110 +5644,6 @@ export default function App() {
           </div>
         )}
 
-        {/* ══ STEP 2 · SPLIT BY WIND ══════════════════════════════════════════════
-            After a ticket is saved, its fields grouped by the winds they can take, the
-            group the wind right now allows marked, and the next forecast windows for the
-            rest. One tap splits it: the first group stays on the ticket, each other group
-            becomes a new ticket with the same mix, waiting for its wind. */}
-        {view === "split" && windSplit && (() => {
-          const f = windSplit.form;
-          const { mix, limited, anyWind, nowGroups, laterGroups, groups } = windPlan(f.selectedFields, f.chemRows);
-          const keepFields = [...anyWind, ...nowGroups.flatMap(g => g.items.map(x => x.field))];
-          const keepGroup = keepFields.length ? null : groups[0];
-          const rest = keepFields.length ? laterGroups : groups.slice(1);
-          const num = (n) => `#${String(n || "").padStart(3, "0")}`;
-          const acres = (fs) => fs.reduce((sum, x) => sum + (parseFloat(x.acres) || 0), 0).toFixed(0);
-          const nCount = (fs) => `${fs.length} field${fs.length > 1 ? "s" : ""}, ${acres(fs)} ac`;
-          const nowOk = nowWind && nowWind.speed >= SPRAY_MPH.min && nowWind.speed <= SPRAY_MPH.max;
-          const box = (tone) => ({ background: tone[0], border:`1px solid ${tone[1]}`, borderRadius:12, padding:"10px 12px" });
-          const done = () => { setWindSplit(null); setView("log"); };
-          const cropFor = (fs) => [...new Set(fs.map(sf => siteForField(fieldLibrary.find(fl => fl.id === sf.id) || sf)).filter(Boolean))].sort().join(", ");
-          const doSplit = async () => {
-            if (splitBusy) return;
-            setSplitBusy(true);
-            try {
-              // eslint-disable-next-line no-unused-vars
-              const { id: _i, ticketNumber: _n, ticket_number: _tn, fieldSchedule: _fs, field_schedule: _fs2, queue_status: _q, team_view: _tv, ...base } = f;
-              // New tickets first: if one fails, the original still holds every field.
-              const made = [];
-              for (const g of rest) {
-                const fs = g.items.map(x => x.field);
-                const r = await saveTicket({ form: { ...base, selectedFields: fs, crop: cropFor(fs) || base.crop, waitWinds: g.winds }, quiet: true });
-                if (!r) { showToast(made.length ? `Saved ${made.map(num).join(", ")}, then a save failed. Ticket ${num(windSplit.number)} still has all its fields.` : "Couldn't save the split tickets. Nothing was changed."); return; }
-                made.push(r.ticketNumber);
-              }
-              const keep = keepGroup ? keepGroup.items.map(x => x.field) : keepFields;
-              const r0 = await saveTicket({ form: { ...f, selectedFields: keep, crop: cropFor(keep) || f.crop, waitWinds: keepGroup ? keepGroup.winds : [] }, editId: windSplit.id, quiet: true });
-              if (!r0) { showToast(`Saved ${made.map(num).join(", ")}, but ${num(windSplit.number)} couldn't be trimmed. Remove the moved fields from it by hand.`); return; }
-              showToast(`Split done: ${num(windSplit.number)} keeps ${keep.length} field${keep.length > 1 ? "s" : ""}; ${made.map(num).join(", ")} ${made.length > 1 ? "wait" : "waits"} for ${made.length > 1 ? "their" : "its"} wind.`, "success");
-              done();
-            } finally { setSplitBusy(false); }
-          };
-          const groupCard = (g, gi, dest) => {
-            const now = !!g.now;
-            const fs = g.items.map(x => x.field);
-            return (
-              <div key={gi} style={box(now ? [theme.tintGreen, theme.green] : !g.winds.length ? [theme.tintRed, theme.red] : [theme.tintAmber, theme.amber])}>
-                <div style={{ display:"flex", justifyContent:"space-between", gap:8, alignItems:"baseline", flexWrap:"wrap" }}>
-                  <span style={{ fontWeight:800, color: now ? theme.onGreen : !g.winds.length ? theme.red : theme.amber }}>
-                    {now ? `OK in this ${nowWind.dir} wind` : g.winds.length ? `${windList(g.winds)} wind` : "No wind works with this mix"} · {nCount(fs)}
-                  </span>
-                  {now && <span style={{ fontWeight:800, color: nowOk ? theme.onGreen : theme.amber }}>{nowOk ? "✓ Can go now" : "✓ Direction OK now"}</span>}
-                </div>
-                {g.items.map(({ field, risk }) => (
-                  <div key={field.id} style={{ color: theme.ink2, marginTop:2 }}>
-                    <b style={{ color: theme.ink }}>{field.name}</b> · {risk.map(h => hazardLine(h, mix)).join(", ")}
-                  </div>
-                ))}
-                {!now && windowLines(g.winds)}
-                <div style={{ marginTop:6, fontSize:11.5, fontWeight:800, color: theme.mut, letterSpacing:"0.02em" }}>{dest}</div>
-              </div>
-            );
-          };
-          return (
-            <div style={{ maxWidth:640, margin:"0 auto", display:"flex", flexDirection:"column", gap:9, fontSize:13, color: theme.ink }}>
-              <div style={{ background: theme.card, border:`1px solid ${theme.line}`, borderRadius:14, padding:"13px 14px" }}>
-                <div style={{ fontSize:16, fontWeight:800, color: theme.onGreen }}>✓ Ticket {num(windSplit.number)} saved</div>
-                <div style={{ marginTop:4, color: theme.ink2, lineHeight:1.45 }}>
-                  {limited.length} of {f.selectedFields.length} fields have houses or sensitive crops nearby that this mix can drift onto.
-                  {rest.length > 0 ? " Split the ticket so each group goes out in a wind that blows away from them." : " They can all take the same wind, so there's nothing to split."}
-                </div>
-                {nowWind && (
-                  <div style={{ marginTop:6, fontSize:12.5, fontWeight:700, color: nowOk ? theme.ink2 : theme.amber }}>
-                    Wind now {nowWind.dir} {nowWind.speed} mph{nowOk ? "" : ` · outside ${SPRAY_MPH.min}–${SPRAY_MPH.max} mph`}
-                  </div>
-                )}
-                {!windHours && <div style={{ marginTop:4, fontSize:11.5, color: theme.mut }}>Forecast unavailable right now — spray windows show when the phone is online.</div>}
-              </div>
-              {anyWind.length > 0 && (
-                <div style={box([theme.tintGreen, theme.green])}>
-                  <div style={{ fontWeight:800, color: theme.onGreen }}>Any wind · {nCount(anyWind)}</div>
-                  <div style={{ color: theme.ink2, marginTop:2 }}>{anyWind.map(x => x.name).join(", ")}</div>
-                  <div style={{ marginTop:6, fontSize:11.5, fontWeight:800, color: theme.mut }}>STAYS ON {num(windSplit.number)}</div>
-                </div>
-              )}
-              {groups.map((g, gi) => groupCard(g, gi,
-                (keepGroup ? gi === 0 : g.now) ? `STAYS ON ${num(windSplit.number)}${keepGroup ? ` · WAITS FOR ${windList(g.winds).toUpperCase() || "A"} WIND` : ""}`
-                  : `NEW TICKET · WAITS FOR ${(windList(g.winds) || "A BETTER").toUpperCase()} WIND`))}
-              <div style={{ display:"flex", flexDirection: isMobile ? "column" : "row-reverse", gap:9, marginTop:4 }}>
-                {rest.length > 0 && (
-                  <button type="button" onClick={doSplit} disabled={splitBusy}
-                    style={{ flex:1, padding:15, borderRadius:13, border:"none", background: theme.header || theme.green, color:"#fff", fontWeight:800, fontSize:15, cursor: splitBusy ? "wait" : "pointer", opacity: splitBusy ? 0.7 : 1, fontFamily:"inherit" }}>
-                    {splitBusy ? "Splitting…" : `Split into ${rest.length + 1} tickets`}
-                  </button>
-                )}
-                <button type="button" onClick={done} disabled={splitBusy}
-                  style={{ flex:1, padding:15, borderRadius:13, border:`1.5px solid ${theme.inputLine}`, background: theme.card, color: theme.ink, fontWeight:700, fontSize:14.5, cursor:"pointer", fontFamily:"inherit" }}>
-                  {rest.length > 0 ? "Keep as one ticket" : "Done"}
-                </button>
-              </div>
-              <div style={{ fontSize:11.5, color: theme.mut, textAlign:"center" }}>
-                You can do this later too: open the ticket under Tickets and tap Split by wind.
-              </div>
-            </div>
-          );
-        })()}
-
         {/* ══ SAVED TICKETS ══════════════════════════════════════════════════════ */}
                 {view === "log" && (
           // Mobile: the whole list (search + every ticket, open or collapsed) reaches 4px from
@@ -6118,18 +6076,6 @@ export default function App() {
                       </div>
                       </div>
 
-                      {/* Step 2 later: split a queued ticket whose fields need different winds. */}
-                      {!isViewer && (t.queue_status || "queued") === "queued" && !(t.fieldSchedule || []).some(fs => fs.actualTimeStart || fs.actualTimeEnd)
-                        && windPlan(t.selectedFields, ticketToForm(t).chemRows).limited.length > 0 && (
-                        <button type="button" onClick={() => {
-                            setWindSplit({ form: ticketToForm(t), id: t.id, number: t.ticketNumber });
-                            setExpandedTicket(null); setCalcTicketId(null);
-                            setView("split");
-                          }}
-                          style={{ width:"100%", marginBottom:8, padding:11, borderRadius:11, border:`1.5px solid ${theme.amber}`, background: theme.tintAmber, color: theme.amber, fontSize:13, fontWeight:800, cursor:"pointer", fontFamily:"inherit" }}>
-                          🌬 Split by wind
-                        </button>
-                      )}
                       {/* Actions */}
                       <div style={isMobile ? { display:"flex", gap:8 } : { display:"flex", justifyContent:"flex-start", gap:8, flexWrap:"wrap", alignItems:"stretch" }}>
                         <button onClick={() => {
