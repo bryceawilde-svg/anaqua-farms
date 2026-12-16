@@ -13,7 +13,7 @@ export default defineConfig({
       manifest: {
         name: 'BoomLog',
         short_name: 'BoomLog',
-        description: 'Spray application planning and tracking for agriculture',
+        description: 'Spray records from the office to the cab: plan pesticide applications, run them offline in the cab, and file a record for every field.',
         start_url: '/',
         display: 'standalone',
         background_color: '#0f1f0f',
