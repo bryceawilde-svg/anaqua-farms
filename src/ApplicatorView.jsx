@@ -128,6 +128,28 @@ export default function ApplicatorView({ tickets, fieldLibrary, onSaveFieldSched
     if (isMobile) window.scrollTo(0, 0);
   }, [selectedTicket?.id, isMobile]);
 
+  // The wind right now near this ticket's fields. A field not started yet has no
+  // recorded wind, so its drift warning reads this: red means the current wind
+  // blows toward a hazard, before anyone starts spraying. Refreshed every 10
+  // minutes and when the phone comes back online.
+  const [liveWx, setLiveWx] = useState(null);
+  const selId = selectedTicket?.id;
+  useEffect(() => {
+    if (!selId) return;
+    const near = (selectedTicket?.selectedFields || [])
+      .map(f => fieldLibrary.find(fl => fl.id === f.id))
+      .find(f => f?.centroid_lat && f?.centroid_lng);
+    const lat = near?.centroid_lat || farmLat;
+    const lng = near?.centroid_lng || farmLng;
+    if (!lat || !lng) return;
+    let alive = true;
+    const load = () => fetchFieldWeather(lat, lng).then(w => { if (alive && w) setLiveWx({ ...w, at: Date.now(), ticketId: selId }); });
+    load();
+    const timer = setInterval(load, 10 * 60 * 1000);
+    window.addEventListener("online", load);
+    return () => { alive = false; clearInterval(timer); window.removeEventListener("online", load); };
+  }, [selId, farmLat, farmLng]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const enrichFields = (selectedFields) =>
     (selectedFields || []).map(f => ({
       ...f,
@@ -483,15 +505,19 @@ export default function ApplicatorView({ tickets, fieldLibrary, onSaveFieldSched
                     {started && !reorderMode && <span style={{ marginLeft: 6, color: t_.green, fontWeight: 600, whiteSpace: "nowrap" }}>{"\u25B6\uFE0E"} {fmtHHMM(entry.actualTimeStart)}</span>}
                   </div>
                   {(() => {
-                    // Drift risks beside this field; red when the wind (measured at start, else the ticket's) blows toward one.
+                    // Drift risks beside this field; red when the wind blows toward one. The
+                    // wind is the one recorded at Start; before that, the wind right now
+                    // (ignored once it is over 45 minutes old, e.g. offline); else the ticket's.
                     const hz = driftHazards.filter(h => h.field_id === f.id);
                     if (!hz.length) return null;
-                    const wind = entry.fieldWeather?.windDir || t.windDir;
+                    const recorded = entry.fieldWeather?.windDir;
+                    const now = !recorded && liveWx?.ticketId === t.id && Date.now() - liveWx.at < 45 * 60 * 1000 ? liveWx.windDir : null;
+                    const wind = recorded || now || t.windDir;
                     const mix = (t.chemicals || []).filter(c => c.name);
                     const risk = hazardsAtRiskFor(hz, wind, mix).length > 0;
                     return (
                       <div style={{ fontSize: 11.5, fontWeight: 700, color: risk ? t_.red : t_.amber, marginTop: 2 }}>
-                        ⚠ {hz.map(h => hazardLine(h, mix)).join(", ")} · {risk ? `${wind} wind blows toward it` : `no ${avoidWinds(hz).join("/")} wind`}
+                        ⚠ {hz.map(h => hazardLine(h, mix)).join(", ")} · {risk ? `${wind} wind${now ? " now" : ""} blows toward it` : `no ${avoidWinds(hz).join("/")} wind`}
                       </div>
                     );
                   })()}
