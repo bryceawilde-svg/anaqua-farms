@@ -3,7 +3,7 @@ import { isResidual } from "./residualHerbicides.js";
 
 // Within a group the choices are "any of"; across groups a field must match every group in use.
 
-export const EMPTY_FIELD_FILTERS = { crops: [], seasons: [], products: [], residual: false, productWindow: "year", planned: "", notSprayedDays: "" };
+export const EMPTY_FIELD_FILTERS = { crops: [], seasons: [], products: [], residual: "", productWindow: "year", planned: "", notSprayedDays: "" };
 
 export const SEASONS = [
   { key: "pre_season",   label: "Pre-Season" },
@@ -72,8 +72,9 @@ export function lastSprayedByField(tickets) {
   return last;
 }
 
+// residual: "yes" = got a residual herbicide in the window, "no" = didn't.
 const productMatch = (filters) => (c) =>
-  filters.products.includes(c.name) || (filters.residual && isResidual(c));
+  filters.products.includes(c.name) || (filters.residual === "yes" && isResidual(c));
 
 // Latest application per field of a product the filter asks for: { id: { names, date } }.
 export function lastProductByField(tickets, filters) {
@@ -107,13 +108,16 @@ function plannedFieldIds(tickets) {
 export function makeFieldFilter(filters, { tickets, cropSeasons }) {
   if (!countFieldFilters(filters)) return () => true;
   const planned = filters.planned ? plannedFieldIds(tickets) : null;
-  const sprayed = filters.products.length || filters.residual ? lastProductByField(tickets, filters) : null;
+  const sprayed = filters.products.length || filters.residual === "yes" ? lastProductByField(tickets, filters) : null;
+  const hadResidual = filters.residual === "no"
+    ? lastProductByField(tickets, { ...filters, products: [], residual: "yes" }) : null;
   const lastSprayed = filters.notSprayedDays ? lastSprayedByField(tickets) : null;
   const minDays = parseInt(filters.notSprayedDays, 10) || 0;
   return (f) =>
     (!filters.crops.length   || filters.crops.includes(f.crop || "")) &&
     (!filters.seasons.length || (f.crop && filters.seasons.includes(cropSeasons[f.crop] || "in_season"))) &&
     (!sprayed || !!sprayed[f.id]) &&
+    (!hadResidual || !hadResidual[f.id]) &&
     (!planned || (filters.planned === "yes" ? planned.has(f.id) : !planned.has(f.id))) &&
     (!lastSprayed || !lastSprayed[f.id] || daysAgo(lastSprayed[f.id]) >= minDays);
 }

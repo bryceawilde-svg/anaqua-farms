@@ -92,7 +92,8 @@ export default function FieldFilter({ value, onChange, fields, tickets, matchCou
           </>)}
           {group("Planned", PLANNED.map(p => chip(value.planned === p.key, p.label, () => onChange({ ...value, planned: value.planned === p.key ? "" : p.key }), p.key)))}
           {products.length > 0 && group("Sprayed with", <>
-            {chip(value.residual, "Any residual / pre-emerge", () => onChange({ ...value, residual: !value.residual }), "__residual")}
+            {chip(value.residual === "yes", "Any residual / pre-emerge", () => onChange({ ...value, residual: value.residual === "yes" ? "" : "yes" }), "__residual")}
+            {chip(value.residual === "no", "No residual", () => onChange({ ...value, residual: value.residual === "no" ? "" : "no" }), "__noresidual")}
             {shownProducts.map(p => chip(value.products.includes(p), residual[p] ? <>{p}<span style={{ fontWeight: 500, opacity: 0.7 }}> · residual</span></> : p, () => toggle("products", p), p))}
             {products.length > 12 && (
               <button type="button" onClick={() => setAllProducts(a => !a)}
@@ -100,7 +101,7 @@ export default function FieldFilter({ value, onChange, fields, tickets, matchCou
               >{allProducts ? "Fewer" : `All ${products.length}…`}</button>
             )}
           </>)}
-          {(value.products.length > 0 || value.residual) && group("Sprayed when", WINDOWS.map(w => chip(value.productWindow === w.key, w.label, () => onChange({ ...value, productWindow: w.key }), w.key)))}
+          {(value.products.length > 0 || value.residual) && group("Within", WINDOWS.map(w => chip(value.productWindow === w.key, w.label, () => onChange({ ...value, productWindow: w.key }), w.key)))}
 
           <div style={{ display: "flex", gap: 8, marginTop: 4 }}>
             {active > 0 && (

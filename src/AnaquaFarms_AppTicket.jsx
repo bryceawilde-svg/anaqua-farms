@@ -3716,7 +3716,7 @@ export default function App() {
   const filterMatches  = fieldFilterOn ? fieldLibrary.filter(passesFilter) : fieldLibrary;
   const filterMatchIds = fieldFilterOn ? new Set(filterMatches.map(f => f.id)) : null;
   const lastSprayed    = fieldFilters.notSprayedDays ? lastSprayedByField(historyTickets) : null;
-  const lastProduct    = fieldFilters.products.length || fieldFilters.residual ? lastProductByField(historyTickets, fieldFilters) : null;
+  const lastProduct    = fieldFilters.products.length || fieldFilters.residual === "yes" ? lastProductByField(historyTickets, fieldFilters) : null;
   const filterLeft     = filterMatches.filter(f => !form.selectedFields.find(s => s.id === f.id)).length;
   const filteredFields = filterMatches.filter(f =>
     (f.name.toLowerCase().includes(fieldQuery) || (f.crop || "").toLowerCase().includes(fieldQuery)) &&
