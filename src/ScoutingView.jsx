@@ -19,7 +19,7 @@ const who = (o, me) => o.user_id && o.user_id === me ? "you" : (o.logged_by || "
 
 // The running scouting list: open problems grouped by field, a collapsed "Sprayed"
 // section, dismiss with a reason, and "Make ticket" from a selection.
-export default function ScoutingView({ fields, pests, tickets, orgId, userId, canEdit, theme, isMobile, styles, showToast, onMakeTicket, onOpenTicket }) {
+export default function ScoutingView({ fields, pests, onAddPest, tickets, orgId, userId, canEdit, theme, isMobile, styles, showToast, onMakeTicket, onOpenTicket }) {
   const { cardT, inp, softBtnT, addBtnT } = styles;
   const [rows, setRows]               = useState(null);   // null = loading
   const [formOpen, setFormOpen]       = useState(false);
@@ -199,7 +199,7 @@ export default function ScoutingView({ fields, pests, tickets, orgId, userId, ca
       )}
 
       {formOpen && (
-        <ScoutingForm fields={fields} pests={pests} orgId={orgId} theme={theme} isMobile={isMobile} styles={styles}
+        <ScoutingForm fields={fields} pests={pests} onAddPest={onAddPest} orgId={orgId} theme={theme} isMobile={isMobile} styles={styles}
           showToast={showToast} onClose={() => setFormOpen(false)}
           onSaved={o => setRows(r => [...(r || []), o])} />
       )}
