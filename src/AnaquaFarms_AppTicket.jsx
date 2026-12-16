@@ -1890,10 +1890,13 @@ export default function App() {
   const [authLoading,  setAuthLoading]  = useState(true);
   // First-time visitors see the marketing page; anyone who has signed in on this
   // device before, or followed a link to /?signin, goes straight to the form.
+  // /?welcome always opens the page, and the sign-in form links back to it.
   const [authView,     setAuthView]     = useState(() => {
     if (RESET_LINK_ERROR) return "forgot";
     try {
-      if (new URLSearchParams(window.location.search).has("signin")) return "login";
+      const q = new URLSearchParams(window.location.search);
+      if (q.has("welcome")) return "landing";
+      if (q.has("signin")) return "login";
       if (localStorage.getItem(RETURNING_KEY)) return "login";
     } catch { /* storage blocked: show the page */ }
     return "landing";
@@ -3940,6 +3943,10 @@ export default function App() {
         <div style={{ fontSize: isMobile ? 11 : 11.5, color: theme.mut, textAlign:"center", marginTop:14, lineHeight:1.6 }}>
           Your records are isolated from other users.
         </div>
+        <button onClick={() => { setAuthView("landing"); setAuthError(""); window.scrollTo(0, 0); }}
+          style={{ display:"block", margin:"10px auto 0", background:"none", border:"none", color: theme.onGreen, fontSize:13, fontWeight:700, fontFamily:"inherit", cursor:"pointer", padding:6 }}>
+          New to BoomLog? See what it does →
+        </button>
       </div>
       </div>
     </div>
