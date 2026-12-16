@@ -3687,10 +3687,28 @@ export default function App() {
 
   // Every field is offered whatever the ticket's crop (off season the library tags no
   // longer match what is in the ground); fields tagged with the ticket's crop come first.
+  // The search also matches the library crop, so typing "cotton" lists last season's
+  // cotton fields without changing the ticket's own crop.
+  const fieldQuery = fieldSearch.trim().toLowerCase();
   const filteredFields = fieldLibrary.filter(f =>
-    f.name.toLowerCase().includes(fieldSearch.toLowerCase()) &&
+    (f.name.toLowerCase().includes(fieldQuery) || (f.crop || "").toLowerCase().includes(fieldQuery)) &&
     !form.selectedFields.find(s => s.id === f.id)
   ).sort((a, b) => fieldMatchesSite(b, form.crop) - fieldMatchesSite(a, form.crop));
+  // When the search names a crop, offer to add all of its fields at once.
+  const searchedCrop = fieldQuery
+    ? [...new Set(fieldLibrary.map(f => f.crop).filter(Boolean))].find(c => c.toLowerCase().startsWith(fieldQuery))
+    : null;
+  const searchedCropFields = searchedCrop ? filteredFields.filter(f => f.crop === searchedCrop) : [];
+  const addFields = (fields) => {
+    if (!fields.length) return;
+    const site = siteForField(fields[0]);
+    setForm(f => ({
+      ...f,
+      selectedFields: [...f.selectedFields, ...fields.filter(x => !f.selectedFields.find(s => s.id === x.id))],
+      ...(!f.crop && site ? { crop: site } : {}),
+    }));
+    setFieldSearch("");
+  };
 
   // ── Render ─────────────────────────────────────────────────────────────────────
   // Entry screens (loading, sign in, create org). Phones: a green hero with the form
@@ -4707,7 +4725,7 @@ export default function App() {
                         value={fieldSearch}
                         onChange={e => { setFieldSearch(e.target.value); setShowDrop(true); }}
                         onFocus={() => setShowDrop(true)}
-                        placeholder={form.selectedFields.length ? "Add more fields…" : "Search or select fields…"}
+                        placeholder={form.selectedFields.length ? "Add more fields, or type a crop…" : "Search fields or type a crop…"}
                         style={{ border:"none", background:"transparent", outline:"none", fontSize: isMobile ? 16 : 14, flex:1, minWidth:140, WebkitAppearance:"none", color: theme.ink, fontFamily:"inherit" }}
                       />
                     </div>
@@ -4719,6 +4737,11 @@ export default function App() {
                         background: theme.card, border:`1px solid ${theme.line}`, borderRadius:12,
                         boxShadow:"0 10px 28px -8px rgba(0,0,0,0.25)", maxHeight: isMobile ? 260 : 300, overflowY:"auto", marginTop:4
                       }}>
+                        {searchedCropFields.length > 1 && (
+                          <div onClick={() => { addFields(searchedCropFields); setShowDrop(false); }}
+                            style={{ padding: isMobile ? "12px 13px" : "9px 13px", cursor:"pointer", fontSize: isMobile ? 14 : 13.5, fontWeight:700, color: theme.onGreen, background: theme.tintGreen, borderBottom:`1px solid ${theme.divider}` }}
+                          >+ Add all {searchedCropFields.length} {searchedCrop} fields</div>
+                        )}
                         {filteredFields.length === 0 ? (
                           <div style={{ padding:"10px 12px", fontSize:13, color: theme.mut }}>
                             {fieldSearch ? "No matching fields" : "All fields selected or library empty"}
