@@ -6,7 +6,7 @@ import FieldMapPicker from "./FieldMapPicker";
 import FieldFilter from "./FieldFilter";
 import { AttachmentPicker, AttachmentStrip } from "./Attachments";
 import { attachmentList } from "./utils/attachments";
-import { avoidWinds, hazardLine, splitByWind, groupByWind, windList } from "./utils/drift";
+import { hazardLine, hazardsAtRiskFor, goodWinds, groupByWind, windList, parseHourly, sprayWindows, windowLabel, SPRAY_MPH, DIRS } from "./utils/drift";
 import { DriftEditor, DriftBadge } from "./DriftRisks";
 import { EMPTY_FIELD_FILTERS, makeFieldFilter, countFieldFilters, lastSprayedByField, sprayedDaysAgo, lastProductByField, daysAgo } from "./fieldFilters";
 import BoundaryAssignMap from "./BoundaryAssignMap";
@@ -2263,18 +2263,22 @@ export default function App() {
   // Each ticket opened on a phone starts with Notes & photos folded.
   useEffect(() => { setNotesOpen(false); }, [view, editingId]);
 
-  // The wind right now at the farm, for the new-ticket drift check (which fields a
-  // wind would carry spray toward houses from). Tickets no longer carry a wind.
+  // The wind right now at the farm and the next 5 days hour by hour, for the
+  // new-ticket drift groups: which group can go now, and when the others can.
   const [nowWind, setNowWind] = useState(null);
+  const [windHours, setWindHours] = useState(null);
   const farmLatNow = currentOrg?.farm_lat, farmLngNow = currentOrg?.farm_lng;
   useEffect(() => {
     if (view !== "form" || !farmLatNow || !farmLngNow) return;
     let alive = true;
     const url = `https://api.open-meteo.com/v1/forecast?latitude=${farmLatNow}&longitude=${farmLngNow}`
-      + `&current=wind_speed_10m,wind_direction_10m&wind_speed_unit=mph`;
+      + `&current=wind_speed_10m,wind_direction_10m&hourly=wind_speed_10m,wind_direction_10m`
+      + `&wind_speed_unit=mph&forecast_days=5&timezone=auto`;
     fetch(url).then(r => r.json()).then(d => {
+      if (!alive) return;
+      if (d?.hourly) setWindHours(parseHourly(d.hourly));
       const c = d?.current;
-      if (!alive || !c || c.wind_direction_10m == null) return;
+      if (!c || c.wind_direction_10m == null) return;
       const dir = ["N","NE","E","SE","S","SW","W","NW"][Math.round(((c.wind_direction_10m % 360) + 360) % 360 / 45) % 8];
       setNowWind({ dir, speed: Math.round(c.wind_speed_10m) });
     }).catch(() => {});
@@ -4785,76 +4789,116 @@ export default function App() {
                   </div>
                 )}
 
-                {/* Drift risks beside the chosen fields. Fields the ticket's wind blows toward a risk from
-                    are held, grouped by a wind they share, and can be split off to their own tickets. */}
+                {/* Drift risks beside the chosen fields: the fields grouped by the winds they can
+                    be sprayed in, the group the wind right now allows marked, the next forecast
+                    windows for each group, and a split into one ticket per group. */}
                 {(() => {
                   const mix = (form.chemRows || []).filter(r => r.chemId).map(r => chemicals.find(c => c.id === r.chemId)).filter(Boolean);
                   const waiting = (form.waitWinds || []).length > 0;
-                  const rows = form.selectedFields
-                    .map(sf => ({ f: sf, hz: driftHazards.filter(h => h.field_id === sf.id) }))
-                    .filter(r => r.hz.length);
-                  if (!rows.length && !waiting && !pendingSplits.length) return null;
-                  // Current wind at the farm; an older ticket's saved wind if it can't be fetched.
-                  const planWind = nowWind?.dir || form.windDir || "";
-                  const { ok, hold } = splitByWind(form.selectedFields, driftHazards, planWind, mix);
-                  const groups = groupByWind(hold);
+                  const items = form.selectedFields.map(f => {
+                    const hz = driftHazards.filter(h => h.field_id === f.id);
+                    return { field: f, hz, good: goodWinds(hz, mix) };
+                  });
+                  const limited = items.filter(x => x.good.length < DIRS.length)
+                    .map(x => ({ field: x.field, risk: x.hz.filter(h => DIRS.some(w => hazardsAtRiskFor([h], w, mix).length)), good: x.good }));
+                  if (!limited.length && !waiting && !pendingSplits.length) return null;
+                  const anyWind = items.filter(x => x.good.length === DIRS.length).map(x => x.field);
+                  // Fields the wind right now allows come out first, as one group; the rest are
+                  // grouped by a wind they share (grouping them all together could bury a field
+                  // that can go now inside a group waiting for another wind).
+                  const nowItems = nowWind ? limited.filter(x => x.good.includes(nowWind.dir)) : [];
+                  const nowGroups = nowItems.length ? [{ winds: [nowWind.dir], items: nowItems, now: true }] : [];
+                  const laterGroups = groupByWind(nowWind ? limited.filter(x => !x.good.includes(nowWind.dir)) : limited);
+                  const groups = [...nowGroups, ...laterGroups];
                   const acres = (fs) => fs.reduce((sum, f) => sum + (parseFloat(f.acres) || 0), 0).toFixed(0);
-                  const canSplit = hold.length > 0 && !waiting && (ok.length > 0 || groups.length > 1);
+                  const nowOk = nowWind && nowWind.speed >= SPRAY_MPH.min && nowWind.speed <= SPRAY_MPH.max;
+                  const goesNow = (g) => !!g.now;
+                  const windows = (winds) => windHours && winds.length ? sprayWindows(windHours, winds) : null;
+                  const canSplit = !waiting && groups.length > 0 && (anyWind.length + nowGroups.length > 0 ? laterGroups.length > 0 : groups.length > 1);
                   const split = () => {
                     const toTicket = (g) => ({ fields: g.items.map(x => x.field), winds: g.winds });
-                    if (ok.length) {
-                      setForm(f => ({ ...f, selectedFields: ok, waitWinds: [] }));
-                      setPendingSplits(groups.map(toTicket));
+                    const keep = [...anyWind, ...nowGroups.flatMap(g => g.items.map(x => x.field))];
+                    if (keep.length) {
+                      setForm(f => ({ ...f, selectedFields: keep, waitWinds: [] }));
+                      setPendingSplits(laterGroups.map(toTicket));
                     } else {
                       setForm(f => ({ ...f, selectedFields: toTicket(groups[0]).fields, waitWinds: groups[0].winds }));
                       setPendingSplits(groups.slice(1).map(toTicket));
                     }
                     setAcresOverride(""); setShowAcresInput(false);
                   };
+                  const windowLines = (winds) => {
+                    const w = windows(winds);
+                    if (!w) return null;
+                    return (
+                      <div style={{ marginTop:5, fontSize:12, color: theme.ink2 }}>
+                        {w.length
+                          ? <>Next: {w.map((x, k) => <span key={k} style={{ display:"block", fontWeight:700, color: theme.ink }}>{windowLabel(x)}</span>)}</>
+                          : <span style={{ fontWeight:700, color: theme.amber }}>No {windList(winds)} wind at {SPRAY_MPH.min}–{SPRAY_MPH.max} mph in the next 5 days</span>}
+                      </div>
+                    );
+                  };
+                  const box = (tone) => ({ background: tone[0], border:`1px solid ${tone[1]}`, borderRadius:11, padding:"9px 11px" });
+                  const nCount = (fs) => `${fs.length} field${fs.length > 1 ? "s" : ""}, ${acres(fs)} ac`;
                   return (
                     <div style={{ display:"flex", flexDirection:"column", gap:7, marginBottom:10, fontSize:12.5, color: theme.ink }}>
                       {waiting && (
-                        <div style={{ background: theme.tintAmber, border:`1px solid ${theme.amber}`, borderRadius:11, padding:"9px 11px", display:"flex", alignItems:"center", gap:8 }}>
-                          <span style={{ flex:1, fontWeight:800, color: theme.amber }}>⏸ Split for drift · waiting for a {windList(form.waitWinds)} wind</span>
-                          <button type="button" onClick={() => set("waitWinds", [])} title="Clear: no longer waiting"
-                            style={{ background:"none", border:"none", color: theme.mut, fontSize:18, lineHeight:1, cursor:"pointer", padding:2 }}>×</button>
+                        <div style={box([theme.tintAmber, theme.amber])}>
+                          <div style={{ display:"flex", alignItems:"center", gap:8 }}>
+                            <span style={{ flex:1, fontWeight:800, color: theme.amber }}>⏸ Split for drift · waiting for a {windList(form.waitWinds)} wind</span>
+                            <button type="button" onClick={() => set("waitWinds", [])} title="Clear: no longer waiting"
+                              style={{ background:"none", border:"none", color: theme.mut, fontSize:18, lineHeight:1, cursor:"pointer", padding:2 }}>×</button>
+                          </div>
+                          {windowLines(form.waitWinds)}
                         </div>
                       )}
-                      {rows.length > 0 && hold.length === 0 && (
-                        <div style={{ background: theme.tintAmber, border:`1px solid ${theme.amber}`, borderRadius:11, padding:"9px 11px" }}>
-                          <div style={{ fontWeight:800, color: theme.amber, marginBottom:4 }}>Drift risks next to these fields{planWind ? ` · all OK in a ${planWind} wind${nowWind ? " (now)" : ""}` : ""}</div>
-                          {rows.map(({ f, hz }) => (
-                            <div key={f.id} style={{ marginTop:2, color: theme.ink2 }}>{f.name}: {hz.map(h => hazardLine(h, mix)).join(", ")} · no {avoidWinds(hz).join("/")} wind</div>
-                          ))}
+                      {limited.length > 0 && !waiting && (<>
+                        <div style={{ display:"flex", justifyContent:"space-between", alignItems:"baseline", gap:8, flexWrap:"wrap" }}>
+                          <span style={{ fontWeight:800 }}>Drift risks · fields grouped by the winds they can take</span>
+                          {nowWind && (
+                            <span style={{ fontSize:12, fontWeight:700, color: nowOk ? theme.ink2 : theme.amber }}>
+                              Wind now {nowWind.dir} {nowWind.speed} mph{nowOk ? "" : ` · outside ${SPRAY_MPH.min}–${SPRAY_MPH.max} mph`}
+                            </span>
+                          )}
                         </div>
-                      )}
-                      {hold.length > 0 && (<>
-                        {ok.length > 0 && (
-                          <div style={{ background: theme.tintGreen, border:`1px solid ${theme.green}`, borderRadius:11, padding:"9px 11px" }}>
-                            <div style={{ fontWeight:800, color: theme.onGreen }}>✓ OK with a {planWind} wind{nowWind ? " (now)" : ""} · {ok.length} field{ok.length > 1 ? "s" : ""}, {acres(ok)} ac</div>
-                            <div style={{ color: theme.ink2, marginTop:2 }}>{ok.map(f => f.name).join(", ")}</div>
+                        {anyWind.length > 0 && (
+                          <div style={box([theme.tintGreen, theme.green])}>
+                            <div style={{ fontWeight:800, color: theme.onGreen }}>Any wind · {nCount(anyWind)}</div>
+                            <div style={{ color: theme.ink2, marginTop:2 }}>{anyWind.map(f => f.name).join(", ")}</div>
                           </div>
                         )}
-                        <div style={{ background: theme.tintRed, border:`1px solid ${theme.red}`, borderRadius:11, padding:"9px 11px" }}>
-                          <div style={{ fontWeight:800, color: theme.red }}>✋ {planWind} wind{nowWind ? " now" : ""} blows toward a drift risk · {hold.length} field{hold.length > 1 ? "s" : ""}, {acres(hold.map(h => h.field))} ac</div>
-                          {groups.map((g, gi) => (
-                            <div key={gi} style={{ marginTop:6 }}>
-                              {groups.length > 1 || ok.length > 0 ? (
-                                <div style={{ fontWeight:800 }}>{g.winds.length ? `Spray on a ${windList(g.winds)} wind` : "No wind works with this mix"}</div>
-                              ) : null}
-                              {g.items.map(({ field, risk, good }) => (
-                                <div key={field.id} style={{ color: theme.ink2, marginTop:1 }}>
-                                  <b style={{ color: theme.ink }}>{field.name}</b> · {risk.map(h => hazardLine(h, mix)).join(", ")} · OK on {windList(good) || "no wind"}
+                        {[...nowGroups, ...laterGroups].map((g, gi) => {
+                          const now = goesNow(g);
+                          const fs = g.items.map(x => x.field);
+                          return (
+                            <div key={gi} style={box(now ? [theme.tintGreen, theme.green] : !g.winds.length ? [theme.tintRed, theme.red] : [theme.tintAmber, theme.amber])}>
+                              <div style={{ display:"flex", justifyContent:"space-between", gap:8, alignItems:"baseline", flexWrap:"wrap" }}>
+                                <span style={{ fontWeight:800, color: now ? theme.onGreen : !g.winds.length ? theme.red : theme.amber }}>
+                                  {now ? `OK in this ${nowWind.dir} wind` : g.winds.length ? `${windList(g.winds)} wind` : "No wind works with this mix"} · {nCount(fs)}
+                                </span>
+                                {now && <span style={{ fontWeight:800, color: nowOk ? theme.onGreen : theme.amber }}>{nowOk ? "✓ Can go now" : "✓ Direction OK now"}</span>}
+                              </div>
+                              {g.items.map(({ field, risk }) => (
+                                <div key={field.id} style={{ color: theme.ink2, marginTop:2 }}>
+                                  <b style={{ color: theme.ink }}>{field.name}</b> · {risk.map(h => hazardLine(h, mix)).join(", ")}
                                 </div>
                               ))}
+                              {!now && windowLines(g.winds)}
                             </div>
-                          ))}
-                        </div>
+                          );
+                        })}
                         {canSplit && (
                           <button type="button" onClick={split}
                             style={{ padding:"11px 14px", borderRadius:11, border:"none", background: theme.header || theme.green, color:"#fff", fontWeight:800, fontSize:13.5, cursor:"pointer", fontFamily:"inherit" }}>
-                            Move held fields to {groups.length + (ok.length ? 0 : -1) > 1 ? `${groups.length + (ok.length ? 0 : -1)} new tickets` : "a new ticket"}
+                            {(() => {
+                              const keep = anyWind.length + nowGroups.length > 0;
+                              const n = keep ? laterGroups.length : groups.length - 1;
+                              return `Split: ${keep ? "keep what can go now, " : ""}move the rest to ${n > 1 ? `${n} new tickets` : "a new ticket"}`;
+                            })()}
                           </button>
+                        )}
+                        {!windHours && (
+                          <div style={{ fontSize:11.5, color: theme.mut }}>Forecast unavailable right now — spray windows will show when the phone is online.</div>
                         )}
                       </>)}
                       {pendingSplits.length > 0 && (
