@@ -128,6 +128,28 @@ export default function ScoutingForm({ fields, pests, orgId, theme, isMobile, st
         </div>
 
         <div style={{ marginBottom: 16 }}>
+          {label("Wind / drift risk")}
+          {fieldHazards.length > 0 && (
+            <div style={{ marginBottom: 8 }}>
+              <DriftList hazards={fieldHazards} theme={theme} onRemove={(h) => removeHazard(h, hazards, onHazardsChange, showToast)} />
+            </div>
+          )}
+          {!driftOpen ? (
+            <button type="button" onClick={() => setDriftOpen(true)} disabled={!field}
+              style={{ width: "100%", padding: "11px 12px", borderRadius: 11, border: `1.5px dashed ${theme.inputLine}`, background: theme.card,
+                color: field ? theme.onGreen : theme.mut, fontSize: 13.5, fontWeight: 700, cursor: field ? "pointer" : "default", fontFamily: "inherit" }}>
+              {field ? "+ Which winds to avoid (houses, crops, water…)" : "Pick a field first"}
+            </button>
+          ) : (
+            <div style={{ background: theme.card, border: `1px solid ${theme.line}`, borderRadius: 12, padding: 12 }}>
+              <DriftCompass sides={driftSides} onSides={setDriftSides} kind={driftKind} onKind={setDriftKind} traits={driftTraits} onTraits={setDriftTraits} theme={theme} />
+              <button type="button" onClick={() => { setDriftOpen(false); setDriftSides([]); }}
+                style={{ marginTop: 8, background: "none", border: "none", color: theme.mut, fontSize: 12.5, fontWeight: 700, cursor: "pointer", fontFamily: "inherit", padding: 0 }}>Cancel drift risk</button>
+            </div>
+          )}
+        </div>
+
+        <div style={{ marginBottom: 16 }}>
           {label("Pest / weed / disease")}
           {pests.length ? (
             <select value={pest} onChange={e => setPest(e.target.value)} style={{ ...sel, fontSize: 16, fontFamily: "inherit" }}>
@@ -154,28 +176,6 @@ export default function ScoutingForm({ fields, pests, orgId, theme, isMobile, st
               );
             })}
           </div>
-        </div>
-
-        <div style={{ marginBottom: 16 }}>
-          {label("Drift risk nearby")}
-          {fieldHazards.length > 0 && (
-            <div style={{ marginBottom: 8 }}>
-              <DriftList hazards={fieldHazards} theme={theme} onRemove={(h) => removeHazard(h, hazards, onHazardsChange, showToast)} />
-            </div>
-          )}
-          {!driftOpen ? (
-            <button type="button" onClick={() => setDriftOpen(true)} disabled={!field}
-              style={{ width: "100%", padding: "11px 12px", borderRadius: 11, border: `1.5px dashed ${theme.inputLine}`, background: theme.card,
-                color: field ? theme.onGreen : theme.mut, fontSize: 13.5, fontWeight: 700, cursor: field ? "pointer" : "default", fontFamily: "inherit" }}>
-              {field ? "+ Houses, crop or water next to this field" : "Pick a field first"}
-            </button>
-          ) : (
-            <div style={{ background: theme.card, border: `1px solid ${theme.line}`, borderRadius: 12, padding: 12 }}>
-              <DriftCompass sides={driftSides} onSides={setDriftSides} kind={driftKind} onKind={setDriftKind} traits={driftTraits} onTraits={setDriftTraits} theme={theme} />
-              <button type="button" onClick={() => { setDriftOpen(false); setDriftSides([]); }}
-                style={{ marginTop: 8, background: "none", border: "none", color: theme.mut, fontSize: 12.5, fontWeight: 700, cursor: "pointer", fontFamily: "inherit", padding: 0 }}>Cancel drift risk</button>
-            </div>
-          )}
         </div>
 
         <div style={{ marginBottom: 16 }}>
