@@ -25,6 +25,18 @@ const SHOTS = [
   ["/shots/record.webp", "The record", "Each field is filed with its date, wind and temperature, products and rates."],
 ];
 
+// The wind section: marking what's around each field, and what the app does with the wind.
+const WIND_POINTS = [
+  ["Mark what's around each field", "Houses to the north, a neighbor's sensitive crop to the south, water, bees or livestock. Set it once per field."],
+  ["See the wind while you write the ticket", "BoomLog checks the wind now and the 5-day forecast. It shows which fields can go today, and for the rest, the next hours the wind should be right."],
+  ["Watch the wind from the cab", "The cab app rechecks the wind every 10 minutes. If it turns toward a house or a sensitive crop, that field gets a red !"],
+  ["Save a field for later", "Wind wrong for one field? Tap Save for later. It moves off the list and stays on the ticket, so the rest of the job keeps going."],
+];
+const WIND_SHOTS = [
+  ["/shots/drift.webp", "Set it once per field", "Home Place W already has houses to the north. Here a neighbor's conventional cotton to the south is being added, so N, NE and NW winds are out too."],
+  ["/shots/cab-wind.webp", "In the cab", "A south wind is blowing toward the houses, so Home Place W gets a red !. The applicator can start the other fields and tap Save for later on this one."],
+];
+
 const STEPS = [
   ["Set up the farm", "A short wizard: location, units, crops, first sprayer and applicator."],
   ["Add fields and chemicals", "Import boundaries; enter products off the label."],
@@ -100,7 +112,63 @@ export default function Landing({ theme, isMobile, onStart }) {
             </figure>
           ))}
         </div>
-        <div style={{ fontSize: 12.5, color: theme.mut, marginTop: 12 }}>Screenshots from the app on a sample farm. Names and numbers are made up.</div>
+        <div style={{ fontSize: 12.5, color: theme.mut, marginTop: 12 }}>Screenshots from the app. The field shapes are from a real farm; the names and numbers are made up.</div>
+      </div>
+
+      {/* ── Printed mix sheet ── */}
+      <div style={{ ...wrap, padding: isMobile ? "44px 18px 8px" : "72px 32px 16px" }}>
+        <div style={{ display: "flex", flexDirection: isMobile ? "column" : "row", gap: isMobile ? 22 : 44, alignItems: isMobile ? "stretch" : "center" }}>
+          <div style={{ flex: "1 1 0" }}>
+            <h2 style={h2}>A mix sheet for whoever's at the tank</h2>
+            <p style={{ fontSize: isMobile ? 15.5 : 17, color: theme.ink2, lineHeight: 1.6, marginTop: 12 }}>
+              Mixing by hand? Print the ticket. The products are listed in the order they go in the tank, starting with water
+              and agitation, with the amount of each one for a full tank.
+            </p>
+            <p style={{ fontSize: isMobile ? 15.5 : 17, color: theme.ink2, lineHeight: 1.6, marginTop: 10 }}>
+              The last partial load gets its own amounts and water fill, and dry products come out in pounds and ounces.
+              The field list and total product needed for the job are on the same page.
+            </p>
+          </div>
+          <figure style={{ flex: "1.25 1 0", margin: 0 }}>
+            <img src="/shots/print.webp" width="900" height="711" loading="lazy"
+              alt="A printed BoomLog ticket: water first, then AMS, Bicep II Magnum and Status in order, with the amount of each per 1200-gallon tank, the field list, total product needed and the last load."
+              style={{ width: "100%", height: "auto", display: "block", borderRadius: 10, background: "#fff",
+                border: `1px solid ${theme.line}`, boxShadow: "0 18px 40px -22px rgba(20,40,26,0.45)" }} />
+          </figure>
+        </div>
+      </div>
+
+      {/* ── Wind ── */}
+      <div style={{ ...wrap, padding: isMobile ? "44px 18px 8px" : "72px 32px 16px" }}>
+        <h2 style={h2}>Know where the wind is headed before you spray</h2>
+        <p style={{ fontSize: isMobile ? 15.5 : 17, color: theme.ink2, lineHeight: 1.6, marginTop: 12, maxWidth: 720 }}>
+          Drift onto a house or a neighbor's crop is the call nobody wants. BoomLog keeps track of what's next to each field
+          and lines it up against the wind, from the ticket to the last field of the day.
+        </p>
+        <div style={{ display: "flex", flexDirection: isMobile ? "column" : "row", gap: isMobile ? 24 : 40, marginTop: 26, alignItems: "flex-start" }}>
+          <div style={{ flex: "1 1 0", display: "grid", gap: 16 }}>
+            {WIND_POINTS.map(([title, body]) => (
+              <div key={title} style={{ background: theme.card, border: `1px solid ${theme.line}`, borderRadius: 18, padding: "18px 20px" }}>
+                <div style={{ fontWeight: 800, fontSize: 16.5 }}>{title}</div>
+                <div style={{ fontSize: 14.5, color: theme.ink2, lineHeight: 1.6, marginTop: 5 }}>{body}</div>
+              </div>
+            ))}
+            <div style={{ fontSize: 13, color: theme.mut }}>Wind checks on tickets are on every plan. The cab app is part of Pro.</div>
+          </div>
+          <div style={isMobile
+            ? { display: "flex", gap: 14, overflowX: "auto", scrollSnapType: "x mandatory", margin: "0 -18px", padding: "0 18px 6px", width: "calc(100% + 36px)", boxSizing: "border-box" }
+            : { flex: "1 1 0", display: "grid", gridTemplateColumns: "1fr 1fr", gap: 20 }}>
+            {WIND_SHOTS.map(([src, title, body]) => (
+              <figure key={src} style={{ margin: 0, flex: isMobile ? "0 0 74%" : undefined, scrollSnapAlign: "start" }}>
+                <PhoneShot src={src} alt={`${title}: ${body}`} theme={theme} />
+                <figcaption style={{ marginTop: 12 }}>
+                  <div style={{ fontWeight: 800, fontSize: 16 }}>{title}</div>
+                  <div style={{ fontSize: 14, color: theme.ink2, lineHeight: 1.55, marginTop: 3 }}>{body}</div>
+                </figcaption>
+              </figure>
+            ))}
+          </div>
+        </div>
       </div>
 
       {/* ── Features ── */}
