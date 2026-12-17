@@ -2309,10 +2309,10 @@ export default function App() {
     return JSON.parse(data.result);
   }
 
-  // index.html paints the page the header colour while the app loads (so the
-  // crawler text there never flashes up); hand the background back once it has.
+  // index.html paints the page the launch-screen colour while the app loads (so
+  // the crawler text there never flashes up); hand the background back once it has.
   useEffect(() => {
-    if (!authLoading) document.documentElement.style.removeProperty("background");
+    if (!authLoading) document.documentElement.classList.remove("js");
   }, [authLoading]);
 
   // ── Auth effects & handlers
@@ -3937,7 +3937,9 @@ export default function App() {
     </div>
   );
   const splash = (
-    <div style={{ minHeight:"100vh", background: isMobile ? theme.header : `linear-gradient(180deg, ${theme.side} 0%, ${theme.side2} 100%)`, color:"#fff", display:"flex", flexDirection:"column", alignItems:"center", justifyContent:"center", fontFamily:"'Hanken Grotesk',system-ui,sans-serif" }}>
+    // Phones: the same colour as the iOS launch screen and index.html's boot
+    // background, so opening the app doesn't flash from one colour to another.
+    <div style={{ minHeight:"100vh", background: isMobile ? "#0f1f0f" : `linear-gradient(180deg, ${theme.side} 0%, ${theme.side2} 100%)`, color:"#fff", display:"flex", flexDirection:"column", alignItems:"center", justifyContent:"center", fontFamily:"'Hanken Grotesk',system-ui,sans-serif" }}>
       <div style={{ width:72, height:72, borderRadius:20, background:"rgba(255,255,255,0.12)", display:"flex", alignItems:"center", justifyContent:"center", fontSize:40, marginBottom:14 }}>🌾</div>
       <div style={{ fontSize:26, fontWeight:800 }}>BoomLog</div>
       <div style={{ marginTop:6, color: theme.headerSub, fontSize:13 }}>Loading…</div>
