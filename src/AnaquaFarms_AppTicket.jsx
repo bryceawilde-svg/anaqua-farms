@@ -3906,7 +3906,7 @@ export default function App() {
         <div style={{ fontSize:34, fontWeight:800, lineHeight:1.15, letterSpacing:"-0.02em", maxWidth:380 }}>Spray records, from the office to the cab.</div>
         <div style={{ fontSize:14, color: theme.sideInk, marginTop:14, lineHeight:1.6, maxWidth:380 }}>Plan tickets, queue them to the cab, and keep every field's application record in one place.</div>
       </div>
-      <div style={{ fontSize:11.5, color: theme.sideMut }}>Your records are isolated from other organizations.</div>
+      <div />
     </div>
   );
   const entryRight = { flex:1, display:"flex", alignItems:"center", justifyContent:"center", padding:24 };
@@ -4052,11 +4052,8 @@ export default function App() {
             </button>
           )}
         </div>
-        <div style={{ fontSize: isMobile ? 11 : 11.5, color: theme.mut, textAlign:"center", marginTop:14, lineHeight:1.6 }}>
-          Your records are isolated from other users.
-        </div>
         <button onClick={() => { setAuthView("landing"); setAuthError(""); window.scrollTo(0, 0); }}
-          style={{ display:"block", margin:"10px auto 0", background:"none", border:"none", color: theme.onGreen, fontSize:13, fontWeight:700, fontFamily:"inherit", cursor:"pointer", padding:6 }}>
+          style={{ display:"block", margin:"14px auto 0", background:"none", border:"none", color: theme.onGreen, fontSize:13, fontWeight:700, fontFamily:"inherit", cursor:"pointer", padding:6 }}>
           New to BoomLog? See what it does →
         </button>
       </div>
