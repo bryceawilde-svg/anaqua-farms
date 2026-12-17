@@ -3276,6 +3276,7 @@ export default function App() {
   const [boundarySearch,       setBoundarySearch]       = useState("");
   const [fmFillMissingOnly,    setFmFillMissingOnly]    = useState(false);
   const [fieldReorderMode,     setFieldReorderMode]     = useState(false);
+  const [driftOpen,            setDriftOpen]            = useState(false);
   const [fmReviewMode,         setFmReviewMode]         = useState("table"); // "table" | "map"
   const [fmDropState,          setFmDropState]          = useState(null);    // { fmid, search } — open dropdown
   const [fmAvailCols,          setFmAvailCols]          = useState([]);
@@ -4826,15 +4827,33 @@ export default function App() {
                           {windowLines(form.waitWinds)}
                         </div>
                       )}
-                      {limited.length > 0 && !waiting && (<>
-                        <div style={{ display:"flex", justifyContent:"space-between", alignItems:"baseline", gap:8, flexWrap:"wrap" }}>
-                          <span style={{ fontWeight:800 }}>Drift risks · fields grouped by the winds they can take</span>
-                          {nowWind && (
-                            <span style={{ fontSize:12, fontWeight:700, color: nowOk ? theme.ink2 : theme.amber }}>
-                              Wind now {nowWind.dir} {nowWind.speed} mph{nowOk ? "" : ` · outside ${SPRAY_MPH.min}–${SPRAY_MPH.max} mph`}
-                            </span>
-                          )}
-                        </div>
+                      {limited.length > 0 && !waiting && (() => {
+                        // One tap-to-expand line so the drift detail doesn't push the map down.
+                        const nowCount = anyWind.length + nowItems.length;
+                        const waitCount = laterGroups.filter(g => g.winds.length).reduce((n, g) => n + g.items.length, 0);
+                        const noneCount = laterGroups.filter(g => !g.winds.length).reduce((n, g) => n + g.items.length, 0);
+                        const tone = noneCount ? [theme.tintRed, theme.red] : waitCount ? [theme.tintAmber, theme.amber] : [theme.tintGreen, theme.green];
+                        const parts = [
+                          nowWind && nowCount ? `${nowCount} OK now` : null,
+                          waitCount ? `${waitCount} wait${waitCount === 1 ? "s" : ""} for wind` : null,
+                          noneCount ? `${noneCount} no wind works` : null,
+                        ].filter(Boolean);
+                        return (<>
+                        <button type="button" onClick={() => setDriftOpen(o => !o)} aria-expanded={driftOpen}
+                          style={{ ...box(tone), display:"flex", alignItems:"center", gap:8, width:"100%", textAlign:"left", cursor:"pointer", font:"inherit", color: theme.ink }}>
+                          <span style={{ fontWeight:800, color: tone[1] }}>⚠ Drift</span>
+                          <span style={{ flex:1, minWidth:0, color: theme.ink2, whiteSpace:"nowrap", overflow:"hidden", textOverflow:"ellipsis" }}>
+                            {parts.join(" · ") || `${limited.length} field${limited.length > 1 ? "s" : ""} limited`}
+                            {nowWind && <span style={{ color: nowOk ? theme.mut : theme.amber }}> · Wind {nowWind.dir} {nowWind.speed}</span>}
+                          </span>
+                          <span style={{ color: theme.mut, fontSize:12, transform: driftOpen ? "rotate(180deg)" : "none", transition:"transform .15s" }}>▼</span>
+                        </button>
+                        {driftOpen && (<>
+                        {nowWind && (
+                          <div style={{ fontSize:12, fontWeight:700, color: nowOk ? theme.ink2 : theme.amber }}>
+                            Wind now {nowWind.dir} {nowWind.speed} mph{nowOk ? "" : ` · outside ${SPRAY_MPH.min}–${SPRAY_MPH.max} mph`}
+                          </div>
+                        )}
                         {anyWind.length > 0 && (
                           <div style={box([theme.tintGreen, theme.green])}>
                             <div style={{ fontWeight:800, color: theme.onGreen }}>Any wind · {nCount(anyWind)}</div>
@@ -4864,7 +4883,9 @@ export default function App() {
                         {!windHours && (
                           <div style={{ fontSize:11.5, color: theme.mut }}>Forecast unavailable right now — spray windows will show when the phone is online.</div>
                         )}
-                      </>)}
+                        </>)}
+                      </>);
+                      })()}
                     </div>
                   );
                 })()}
