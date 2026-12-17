@@ -27,14 +27,14 @@ const SHOTS = [
 
 // The wind section: marking what's around each field, and what the app does with the wind.
 const WIND_POINTS = [
-  ["Mark what's around each field", "Houses to the north, a neighbor's sensitive crop to the east, water, bees or livestock. Set it once per field."],
+  ["Mark what's around each field", "Houses to the north, a neighbor's sensitive crop to the south, water, bees or livestock. Set it once per field."],
   ["See the wind while you write the ticket", "BoomLog checks the wind now and the 5-day forecast. It shows which fields can go today, and for the rest, the next hours the wind should be right."],
   ["Watch the wind from the cab", "The cab app rechecks the wind every 10 minutes. If it turns toward a house or a sensitive crop, that field gets a red !"],
   ["Save a field for later", "Wind wrong for one field? Tap Save for later. It moves off the list and stays on the ticket, so the rest of the job keeps going."],
 ];
 const WIND_SHOTS = [
-  ["/shots/drift.webp", "Writing the ticket", "Home Place W has houses to the north, so it waits for a wind blowing away from them. The forecast shows when that is."],
-  ["/shots/later.webp", "In the cab", "A south wind is blowing toward those houses. Home Place W gets a red !, and the applicator saves it for later."],
+  ["/shots/drift.webp", "Set it once per field", "Home Place W already has houses to the north. Here a neighbor's conventional cotton to the south is being added, so N, NE and NW winds are out too."],
+  ["/shots/cab-wind.webp", "In the cab", "A south wind is blowing toward the houses, so Home Place W gets a red !. The applicator can start the other fields and tap Save for later on this one."],
 ];
 
 const STEPS = [
