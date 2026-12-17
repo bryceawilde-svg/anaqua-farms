@@ -115,6 +115,29 @@ export default function Landing({ theme, isMobile, onStart }) {
         <div style={{ fontSize: 12.5, color: theme.mut, marginTop: 12 }}>Screenshots from the app. The field shapes are from a real farm; the names and numbers are made up.</div>
       </div>
 
+      {/* ── Printed mix sheet ── */}
+      <div style={{ ...wrap, padding: isMobile ? "44px 18px 8px" : "72px 32px 16px" }}>
+        <div style={{ display: "flex", flexDirection: isMobile ? "column" : "row", gap: isMobile ? 22 : 44, alignItems: isMobile ? "stretch" : "center" }}>
+          <div style={{ flex: "1 1 0" }}>
+            <h2 style={h2}>A mix sheet for whoever's at the tank</h2>
+            <p style={{ fontSize: isMobile ? 15.5 : 17, color: theme.ink2, lineHeight: 1.6, marginTop: 12 }}>
+              Mixing by hand? Print the ticket. The products are listed in the order they go in the tank, starting with water
+              and agitation, with the amount of each one for a full tank.
+            </p>
+            <p style={{ fontSize: isMobile ? 15.5 : 17, color: theme.ink2, lineHeight: 1.6, marginTop: 10 }}>
+              The last partial load gets its own amounts and water fill, and dry products come out in pounds and ounces.
+              The field list and total product needed for the job are on the same page.
+            </p>
+          </div>
+          <figure style={{ flex: "1.25 1 0", margin: 0 }}>
+            <img src="/shots/print.webp" width="900" height="711" loading="lazy"
+              alt="A printed BoomLog ticket: water first, then AMS, Bicep II Magnum and Status in order, with the amount of each per 1200-gallon tank, the field list, total product needed and the last load."
+              style={{ width: "100%", height: "auto", display: "block", borderRadius: 10, background: "#fff",
+                border: `1px solid ${theme.line}`, boxShadow: "0 18px 40px -22px rgba(20,40,26,0.45)" }} />
+          </figure>
+        </div>
+      </div>
+
       {/* ── Wind ── */}
       <div style={{ ...wrap, padding: isMobile ? "44px 18px 8px" : "72px 32px 16px" }}>
         <h2 style={h2}>Know where the wind is headed before you spray</h2>
