@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect, useCallback } from "react";
+import React, { useState, useRef, useEffect, useLayoutEffect, useCallback } from "react";
 import { supabase, SUPABASE_URL } from "./supabaseClient";
 import { fmtAcres, fmtAcresShort, fmtTankVol, fmtGpa, areaLabel, tankLabel, sprayRateLabel, windSpeedLabel, tempLabel, AC_TO_HA, GAL_TO_L, LB_TO_KG } from "./utils/units";
 import { parseCSV, csvCell } from "./utils/csv";
@@ -2214,9 +2214,11 @@ export default function App() {
   // loading screen, and an effect that ran then never saw the header and left the
   // 74px guess in place, so the top of each screen sat under the header.
   const headerStopRef          = useRef(null);
+  const headerElRef            = useRef(null);
   const headerRef = useCallback((el) => {
     headerStopRef.current?.();
     headerStopRef.current = null;
+    headerElRef.current = el;
     if (!el) return;
     const measure = () => setHeaderH(el.offsetHeight);
     measure();
@@ -2237,6 +2239,14 @@ export default function App() {
     };
   }, []);
   const [headerH, setHeaderH]  = useState(74);
+  // The header is a different height on each tab (Tickets adds the Tickets | Scouting
+  // row, Library its sub-tabs, Cab neither). The ResizeObserver above only updates
+  // after the new tab has painted, so for a frame the page sat at the old tab's
+  // padding — under the header, then jumping down. Re-measure before paint instead;
+  // setHeaderH bails out when the height hasn't changed.
+  useLayoutEffect(() => {
+    if (headerElRef.current) setHeaderH(headerElRef.current.offsetHeight);
+  }); // eslint-disable-line react-hooks/exhaustive-deps -- every render; settles in one pass
   // The cab fills this slot with the open ticket's header instead of "Cab".
   const [cabHeaderEl,  setCabHeaderEl]  = useState(null);
   const [cabDetailOpen, setCabDetailOpen] = useState(false);
@@ -2254,10 +2264,12 @@ export default function App() {
 
   // Mobile: start each tab (and Library sub-tab) at the top. Otherwise the previous
   // tab's scroll position carries over and the new page opens partway down, with its
-  // first items (e.g. "+ Add chemical") hidden above the fixed header.
-  useEffect(() => {
+  // first items (e.g. "+ Add chemical") hidden above the fixed header. A layout effect,
+  // so the jump happens before the new tab is painted — with a plain effect the new tab
+  // flashed for a frame at the old scroll position and then snapped to the top.
+  useLayoutEffect(() => {
     if (isMobile) window.scrollTo(0, 0);
-  }, [view, libTab]);
+  }, [view, libTab]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Each ticket opened on a phone starts with Notes & photos folded.
   useEffect(() => { setNotesOpen(false); }, [view, editingId]);
@@ -2296,6 +2308,12 @@ export default function App() {
     if (error) throw new Error(await aiErrorMessage(error));
     return JSON.parse(data.result);
   }
+
+  // index.html paints the page the launch-screen colour while the app loads (so
+  // the crawler text there never flashes up); hand the background back once it has.
+  useEffect(() => {
+    if (!authLoading) document.documentElement.classList.remove("js");
+  }, [authLoading]);
 
   // ── Auth effects & handlers
   useEffect(() => {
@@ -3276,6 +3294,7 @@ export default function App() {
   const [boundarySearch,       setBoundarySearch]       = useState("");
   const [fmFillMissingOnly,    setFmFillMissingOnly]    = useState(false);
   const [fieldReorderMode,     setFieldReorderMode]     = useState(false);
+  const [driftOpen,            setDriftOpen]            = useState(false);
   const [fmReviewMode,         setFmReviewMode]         = useState("table"); // "table" | "map"
   const [fmDropState,          setFmDropState]          = useState(null);    // { fmid, search } — open dropdown
   const [fmAvailCols,          setFmAvailCols]          = useState([]);
@@ -3918,7 +3937,9 @@ export default function App() {
     </div>
   );
   const splash = (
-    <div style={{ minHeight:"100vh", background: isMobile ? theme.header : `linear-gradient(180deg, ${theme.side} 0%, ${theme.side2} 100%)`, color:"#fff", display:"flex", flexDirection:"column", alignItems:"center", justifyContent:"center", fontFamily:"'Hanken Grotesk',system-ui,sans-serif" }}>
+    // Phones: the same colour as the iOS launch screen and index.html's boot
+    // background, so opening the app doesn't flash from one colour to another.
+    <div style={{ minHeight:"100vh", background: isMobile ? "#0f1f0f" : `linear-gradient(180deg, ${theme.side} 0%, ${theme.side2} 100%)`, color:"#fff", display:"flex", flexDirection:"column", alignItems:"center", justifyContent:"center", fontFamily:"'Hanken Grotesk',system-ui,sans-serif" }}>
       <div style={{ width:72, height:72, borderRadius:20, background:"rgba(255,255,255,0.12)", display:"flex", alignItems:"center", justifyContent:"center", fontSize:40, marginBottom:14 }}>🌾</div>
       <div style={{ fontSize:26, fontWeight:800 }}>BoomLog</div>
       <div style={{ marginTop:6, color: theme.headerSub, fontSize:13 }}>Loading…</div>
@@ -4823,15 +4844,33 @@ export default function App() {
                           {windowLines(form.waitWinds)}
                         </div>
                       )}
-                      {limited.length > 0 && !waiting && (<>
-                        <div style={{ display:"flex", justifyContent:"space-between", alignItems:"baseline", gap:8, flexWrap:"wrap" }}>
-                          <span style={{ fontWeight:800 }}>Drift risks · fields grouped by the winds they can take</span>
-                          {nowWind && (
-                            <span style={{ fontSize:12, fontWeight:700, color: nowOk ? theme.ink2 : theme.amber }}>
-                              Wind now {nowWind.dir} {nowWind.speed} mph{nowOk ? "" : ` · outside ${SPRAY_MPH.min}–${SPRAY_MPH.max} mph`}
-                            </span>
-                          )}
-                        </div>
+                      {limited.length > 0 && !waiting && (() => {
+                        // One tap-to-expand line so the drift detail doesn't push the map down.
+                        const nowCount = anyWind.length + nowItems.length;
+                        const waitCount = laterGroups.filter(g => g.winds.length).reduce((n, g) => n + g.items.length, 0);
+                        const noneCount = laterGroups.filter(g => !g.winds.length).reduce((n, g) => n + g.items.length, 0);
+                        const tone = noneCount ? [theme.tintRed, theme.red] : waitCount ? [theme.tintAmber, theme.amber] : [theme.tintGreen, theme.green];
+                        const parts = [
+                          nowWind && nowCount ? `${nowCount} OK now` : null,
+                          waitCount ? `${waitCount} wait${waitCount === 1 ? "s" : ""} for wind` : null,
+                          noneCount ? `${noneCount} no wind works` : null,
+                        ].filter(Boolean);
+                        return (<>
+                        <button type="button" onClick={() => setDriftOpen(o => !o)} aria-expanded={driftOpen}
+                          style={{ ...box(tone), display:"flex", alignItems:"center", gap:8, width:"100%", textAlign:"left", cursor:"pointer", font:"inherit", color: theme.ink }}>
+                          <span style={{ fontWeight:800, color: tone[1] }}>⚠ Drift</span>
+                          <span style={{ flex:1, minWidth:0, color: theme.ink2, whiteSpace:"nowrap", overflow:"hidden", textOverflow:"ellipsis" }}>
+                            {parts.join(" · ") || `${limited.length} field${limited.length > 1 ? "s" : ""} limited`}
+                            {nowWind && <span style={{ color: nowOk ? theme.mut : theme.amber }}> · Wind {nowWind.dir} {nowWind.speed}</span>}
+                          </span>
+                          <span style={{ color: theme.mut, fontSize:12, transform: driftOpen ? "rotate(180deg)" : "none", transition:"transform .15s" }}>▼</span>
+                        </button>
+                        {driftOpen && (<>
+                        {nowWind && (
+                          <div style={{ fontSize:12, fontWeight:700, color: nowOk ? theme.ink2 : theme.amber }}>
+                            Wind now {nowWind.dir} {nowWind.speed} mph{nowOk ? "" : ` · outside ${SPRAY_MPH.min}–${SPRAY_MPH.max} mph`}
+                          </div>
+                        )}
                         {anyWind.length > 0 && (
                           <div style={box([theme.tintGreen, theme.green])}>
                             <div style={{ fontWeight:800, color: theme.onGreen }}>Any wind · {nCount(anyWind)}</div>
@@ -4861,7 +4900,9 @@ export default function App() {
                         {!windHours && (
                           <div style={{ fontSize:11.5, color: theme.mut }}>Forecast unavailable right now — spray windows will show when the phone is online.</div>
                         )}
-                      </>)}
+                        </>)}
+                      </>);
+                      })()}
                     </div>
                   );
                 })()}
