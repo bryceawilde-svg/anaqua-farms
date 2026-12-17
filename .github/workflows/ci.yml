@@ -1,0 +1,28 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      # main already has lint errors; this step reports them without failing the
+      # run. Remove continue-on-error once lint is clean.
+      - name: Lint (not yet blocking)
+        run: npm run lint
+        continue-on-error: true
+      - run: npm test
+      - run: npm run build
+      - name: Install headless Chromium for the smoke test
+        run: npm install --no-save playwright && npx playwright install --with-deps chromium
+      - name: Smoke test (public pages, all outside network blocked)
+        run: npm run smoke
