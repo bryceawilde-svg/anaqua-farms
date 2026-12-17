@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect, useCallback } from "react";
+import React, { useState, useRef, useEffect, useLayoutEffect, useCallback } from "react";
 import { supabase, SUPABASE_URL } from "./supabaseClient";
 import { fmtAcres, fmtAcresShort, fmtTankVol, fmtGpa, areaLabel, tankLabel, sprayRateLabel, windSpeedLabel, tempLabel, AC_TO_HA, GAL_TO_L, LB_TO_KG } from "./utils/units";
 import { parseCSV, csvCell } from "./utils/csv";
@@ -2254,10 +2254,12 @@ export default function App() {
 
   // Mobile: start each tab (and Library sub-tab) at the top. Otherwise the previous
   // tab's scroll position carries over and the new page opens partway down, with its
-  // first items (e.g. "+ Add chemical") hidden above the fixed header.
-  useEffect(() => {
+  // first items (e.g. "+ Add chemical") hidden above the fixed header. A layout effect,
+  // so the jump happens before the new tab is painted — with a plain effect the new tab
+  // flashed for a frame at the old scroll position and then snapped to the top.
+  useLayoutEffect(() => {
     if (isMobile) window.scrollTo(0, 0);
-  }, [view, libTab]);
+  }, [view, libTab]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Each ticket opened on a phone starts with Notes & photos folded.
   useEffect(() => { setNotesOpen(false); }, [view, editingId]);
