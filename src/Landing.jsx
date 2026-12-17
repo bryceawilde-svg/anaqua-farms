@@ -5,17 +5,24 @@
 
 const FEATURES = [
   ["🧮", "Tickets that do the math", false,
-    "Pick fields and products. BoomLog works out loads, the amount of each product per tank, and a start time for every field, and pulls wind and temperature onto the ticket."],
+    "Pick fields and products. BoomLog works out the loads and the amount of each product per tank, partial load included."],
   ["📶", "Works in the cab with no signal", true,
     "The applicator gets the queued jobs, the mix sheet and a field list to check off. It keeps working with no signal and syncs when it comes back."],
   ["📋", "A record for every field", false,
-    "Each finished job becomes an application record: what went on, how much, who applied it and when. On Pro, reports export in the Texas TDA format."],
+    "Every field gets its own record: date, start and stop time, acres, crop, target pest, product, active ingredient, EPA number, rate, total applied, the licensed applicator, and the wind and temperature at that field when spraying started. Print it or download it. Records meet the federal Worker Protection Standard (WPS) requirements for application information, and a Texas TDA report is built in."],
   ["🗺️", "Bring the fields you already have", false,
     "Import shapefiles from FarmMobile, Climate, Granular or an FSA office, or a CSV with any column names. Boundaries and acres come across together."],
   ["🚧", "REI posting at the gate", true,
     "Print a QR poster for the field gate. Anyone can scan it to see which fields are under a restricted-entry interval right now, with no login."],
   ["👥", "One farm, the whole crew", true,
     "Invite licensed applicators and operators. Each farm's records are kept separate from every other farm's."],
+];
+
+// Real screenshots of the app, taken on a made-up farm (public/shots).
+const SHOTS = [
+  ["/shots/ticket.webp", "In the office", "Pick fields and products. Loads and the amount per tank are worked out for you."],
+  ["/shots/cab.webp", "In the cab", "The applicator's phone shows the fields left to spray. Tap Start and Stop at each one."],
+  ["/shots/record.webp", "The record", "Each field is filed with its date, wind and temperature, products and rates."],
 ];
 
 const STEPS = [
@@ -70,11 +77,30 @@ export default function Landing({ theme, isMobile, onStart }) {
               <button onClick={() => onStart("login")} style={ghostBtn}>I have an account</button>
             </div>
             <div style={{ fontSize: 13, color: theme.sideMut, marginTop: 14 }}>
-              Free to use · Pro free for 30 days · no credit card
+              Free plan for your own records · Pro, with the cab app and crew, free for 30 days · no credit card
             </div>
           </div>
-          <TicketPreview theme={theme} isMobile={isMobile} />
+          {!isMobile && <ShotFan theme={theme} />}
         </div>
+      </div>
+
+      {/* ── See it ── */}
+      <div style={{ ...wrap, padding: isMobile ? "36px 18px 8px" : "64px 32px 16px" }}>
+        <h2 style={h2}>See it on a phone</h2>
+        <div style={isMobile
+          ? { display: "flex", gap: 14, overflowX: "auto", scrollSnapType: "x mandatory", margin: "22px -18px 0", padding: "0 18px 6px", WebkitOverflowScrolling: "touch" }
+          : { display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 24, marginTop: 26 }}>
+          {SHOTS.map(([src, title, body]) => (
+            <figure key={src} style={{ margin: 0, flex: isMobile ? "0 0 74%" : undefined, scrollSnapAlign: "start" }}>
+              <PhoneShot src={src} alt={`${title}: ${body}`} theme={theme} />
+              <figcaption style={{ marginTop: 12 }}>
+                <div style={{ fontWeight: 800, fontSize: 16 }}>{title}</div>
+                <div style={{ fontSize: 14, color: theme.ink2, lineHeight: 1.55, marginTop: 3 }}>{body}</div>
+              </figcaption>
+            </figure>
+          ))}
+        </div>
+        <div style={{ fontSize: 12.5, color: theme.mut, marginTop: 12 }}>Screenshots from the app on a sample farm. Names and numbers are made up.</div>
       </div>
 
       {/* ── Features ── */}
@@ -118,15 +144,13 @@ export default function Landing({ theme, isMobile, onStart }) {
           Every new farm gets 30 days of Pro free, no credit card. After that, keep Pro or stay on Free. Your records stay either way.
         </p>
         <div style={{ display: "grid", gridTemplateColumns: isMobile ? "1fr" : "repeat(3, 1fr)", gap: 16, marginTop: 22 }}>
-          <PlanCard theme={theme} name="Free" price="$0" sub="One person, your own records"
-            points={["Unlimited tickets, fields and chemicals", "Tank-mix, load and timing math", "Field import from shapefiles and CSV", "An application record for every field", "TDA report of all your records", "Scouting, field maps and ticket printing"]} />
+          <PlanCard theme={theme} name="Free" price="$0" sub="Just you, writing tickets and keeping your own records" />
           <PlanCard theme={theme} name="Pro" price="$49/mo" sub="or $490 a year, per farm" highlight
-            note="Free for your first 30 days. During the trial, AI tools are limited to 25 requests a day."
-            points={["Everything in Free", "The cab app: jobs on the applicator's phone, offline", "Up to 5 crew logins", "Date-range TDA reports, CSV and Google Sheets export", "REI gate posting with a QR poster", "AI tools: label scanning, tank-mix and crop-safety checks, adjuvant suggestions, advisor chat"]} />
+            note="Free for your first 30 days. During the trial, AI tools are limited to 25 requests a day." />
           <PlanCard theme={theme} name="Commercial" price="$999/yr" sub="For custom applicators and larger crews"
-            note="Contact us to set it up."
-            points={["Everything in Pro", "Unlimited crew logins"]} />
+            note="Everything in Pro, with unlimited crew logins. Email us to set it up." />
         </div>
+        <PlanTable theme={theme} isMobile={isMobile} />
         <div style={{ marginTop: 28 }}>
           <button onClick={() => onStart("signup")} style={primaryBtn}>Start your free trial</button>
         </div>
@@ -134,6 +158,26 @@ export default function Landing({ theme, isMobile, onStart }) {
           EPA numbers, REIs and active ingredients come off your product labels. BoomLog never guesses or pre-fills them.
           Pro suggestions are a second check, not a substitute for the label.
         </p>
+      </div>
+
+      {/* ── Who's behind it ── */}
+      <div style={{ ...wrap, padding: isMobile ? "8px 18px 44px" : "8px 32px 72px" }}>
+        <div style={{ display: "grid", gridTemplateColumns: isMobile ? "1fr" : "1fr 1fr", gap: 16 }}>
+          <div style={{ background: theme.card, border: `1px solid ${theme.line}`, borderRadius: 18, padding: "22px 22px 20px" }}>
+            <div style={{ fontWeight: 800, fontSize: 17 }}>Built on a working farm</div>
+            <div style={{ fontSize: 14.5, color: theme.ink2, lineHeight: 1.6, marginTop: 6 }}>
+              BoomLog was built on a row-crop farm in South Texas, and it runs that farm's spray program every season.
+              Questions, or want your state's record form added? Email <a href="mailto:bryce@boomlog.app" style={{ color: theme.onGreen, fontWeight: 700 }}>bryce@boomlog.app</a>.
+            </div>
+          </div>
+          <div style={{ background: theme.card, border: `1px solid ${theme.line}`, borderRadius: 18, padding: "22px 22px 20px" }}>
+            <div style={{ fontWeight: 800, fontSize: 17 }}>Your records are yours</div>
+            <div style={{ fontSize: 14.5, color: theme.ink2, lineHeight: 1.6, marginTop: 6 }}>
+              On any plan, download a report of every record whenever you like. Your records stay in your account whether or not you keep Pro,
+              and each farm's records are kept separate from every other farm's.
+            </div>
+          </div>
+        </div>
       </div>
 
       <div style={{ borderTop: `1px solid ${theme.line}` }}>
@@ -152,58 +196,80 @@ function PlanCard({ theme, name, price, sub, points, note, highlight }) {
       <div style={{ fontWeight: 800, fontSize: 15, color: highlight ? theme.onGreen : theme.ink2, textTransform: "uppercase", letterSpacing: "0.06em" }}>{name}</div>
       <div style={{ fontWeight: 800, fontSize: 26, marginTop: 6, letterSpacing: "-0.02em" }}>{price}</div>
       {sub && <div style={{ fontSize: 13, color: theme.mut, marginTop: 2 }}>{sub}</div>}
-      <ul style={{ margin: "14px 0 0", padding: 0, listStyle: "none" }}>
+      {points && <ul style={{ margin: "14px 0 0", padding: 0, listStyle: "none" }}>
         {points.map(p => (
           <li key={p} style={{ fontSize: 14.5, color: theme.ink2, lineHeight: 1.5, padding: "5px 0", display: "flex", gap: 8 }}>
             <span style={{ color: theme.green, fontWeight: 800 }} aria-hidden="true">✓</span>{p}
           </li>
         ))}
-      </ul>
+      </ul>}
       {note && <div style={{ fontSize: 12.5, color: theme.mut, lineHeight: 1.55, marginTop: 12 }}>{note}</div>}
     </div>
   );
 }
 
-// An illustration of a cab mix sheet, built in markup rather than a screenshot so it
-// stays sharp and in theme. Sample numbers only.
-function TicketPreview({ theme, isMobile }) {
-  const row = { display: "flex", justifyContent: "space-between", fontSize: 13.5, padding: "7px 0", borderTop: `1px solid ${theme.divider}` };
-  const fields = [["North 80", "78.4 ac", true], ["Creek Bottom", "112.0 ac", true], ["Home Place W", "64.2 ac", false]];
+// What each plan includes, side by side. Keep it matched to the app's plan gates.
+const PLAN_ROWS = [
+  ["Tickets, fields and chemicals", "Unlimited", "Unlimited"],
+  ["Tank-mix and load math, partial loads", true, true],
+  ["Field import from shapefiles and CSV", true, true],
+  ["A record for every field, printable", true, true],
+  ["Records that meet WPS application-information requirements", true, true],
+  ["Texas TDA report of all your records", true, true],
+  ["Scouting, field maps, ticket printing", true, true],
+  ["Cab app on the applicator's phone, works offline", false, true],
+  ["Crew logins", "Just you", "Up to 5"],
+  ["Date-range reports, CSV and Google Sheets export", false, true],
+  ["REI gate poster with QR code", false, true],
+  ["AI label scanning, tank-mix and crop-safety checks", false, true],
+];
+
+function PlanTable({ theme, isMobile }) {
+  const cell = (v) => v === true ? <span style={{ color: theme.green, fontWeight: 800 }} aria-label="Included">✓</span>
+    : v === false ? <span style={{ color: theme.mut }} aria-label="Not included">—</span>
+    : <span style={{ fontWeight: 700, color: theme.ink }}>{v}</span>;
+  const td = { padding: isMobile ? "10px 8px" : "11px 14px", borderTop: `1px solid ${theme.divider}`, fontSize: isMobile ? 13.5 : 14.5, verticalAlign: "top" };
   return (
-    <div aria-label="Example mix sheet" role="img"
-      style={{ flex: "0 0 auto", width: isMobile ? "100%" : 380, maxWidth: 400, background: theme.card, color: theme.ink, borderRadius: 22,
-        padding: "18px 18px 16px", boxShadow: "0 30px 60px -24px rgba(0,0,0,0.55)", boxSizing: "border-box" }}>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-        <div>
-          <div style={{ fontSize: 11.5, fontWeight: 700, color: theme.mut, textTransform: "uppercase", letterSpacing: "0.06em" }}>Ticket · post-emerge</div>
-          <div style={{ fontWeight: 800, fontSize: 18, marginTop: 2 }}>Cotton — East farms</div>
-        </div>
-        <span style={{ background: theme.tintGreen, color: theme.onGreen, fontSize: 12, fontWeight: 800, borderRadius: 99, padding: "4px 10px" }}>In the cab</span>
-      </div>
-      <div style={{ display: "flex", gap: 8, marginTop: 14 }}>
-        {[["3", "loads"], ["1,000", "gal tank"], ["10", "GPA"]].map(([v, l]) => (
-          <div key={l} style={{ flex: 1, background: theme.fill, borderRadius: 12, padding: "9px 10px" }}>
-            <div style={{ fontWeight: 800, fontSize: 17 }}>{v}</div>
-            <div style={{ fontSize: 11.5, color: theme.mut, fontWeight: 600 }}>{l}</div>
-          </div>
-        ))}
-      </div>
-      <div style={{ fontSize: 11.5, fontWeight: 700, color: theme.mut, textTransform: "uppercase", letterSpacing: "0.06em", marginTop: 16, marginBottom: 2 }}>Per tank</div>
-      <div style={row}><span>Glyphosate 5.5</span><b>25.0 gal</b></div>
-      <div style={row}><span>AMS</span><b>170 lb</b></div>
-      <div style={row}><span>Drift retardant</span><b>2.0 gal</b></div>
-      <div style={{ fontSize: 11.5, fontWeight: 700, color: theme.mut, textTransform: "uppercase", letterSpacing: "0.06em", marginTop: 16, marginBottom: 2 }}>Fields</div>
-      {fields.map(([n, a, done]) => (
-        <div key={n} style={{ ...row, alignItems: "center" }}>
-          <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            <span style={{ width: 18, height: 18, borderRadius: 6, background: done ? theme.green : "transparent", border: done ? "none" : `1.5px solid ${theme.dash}`,
-              color: "#fff", fontSize: 12, display: "flex", alignItems: "center", justifyContent: "center" }}>{done ? "✓" : ""}</span>
-            <span style={{ textDecoration: done ? "line-through" : "none", color: done ? theme.mut : theme.ink }}>{n}</span>
-          </span>
-          <span style={{ color: theme.ink2 }}>{a}</span>
-        </div>
-      ))}
-      <div style={{ fontSize: 12, color: theme.mut, marginTop: 10 }}>Wind 6 mph SSW · 84°F · synced 2 min ago</div>
+    <div style={{ marginTop: 16, background: theme.card, border: `1px solid ${theme.line}`, borderRadius: 18, overflow: "hidden" }}>
+      <table style={{ width: "100%", borderCollapse: "collapse" }}>
+        <thead>
+          <tr style={{ background: theme.fill }}>
+            <th style={{ ...td, borderTop: "none", textAlign: "left", fontWeight: 800, color: theme.ink2 }}>What you get</th>
+            <th style={{ ...td, borderTop: "none", width: isMobile ? 68 : 120, fontWeight: 800, color: theme.ink2 }}>Free</th>
+            <th style={{ ...td, borderTop: "none", width: isMobile ? 68 : 120, fontWeight: 800, color: theme.onGreen }}>Pro</th>
+          </tr>
+        </thead>
+        <tbody>
+          {PLAN_ROWS.map(([label, free, pro]) => (
+            <tr key={label}>
+              <td style={{ ...td, color: theme.ink2, lineHeight: 1.45 }}>{label}</td>
+              <td style={{ ...td, textAlign: "center" }}>{cell(free)}</td>
+              <td style={{ ...td, textAlign: "center" }}>{cell(pro)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+// A screenshot in a simple phone outline.
+function PhoneShot({ src, alt, theme, style }) {
+  return (
+    <div style={{ background: "#11160f", borderRadius: 30, padding: 7, boxShadow: "0 24px 50px -22px rgba(0,0,0,0.5)", ...style }}>
+      <img src={src} alt={alt} width={600} height={1298} loading="lazy"
+        style={{ display: "block", width: "100%", height: "auto", borderRadius: 24, background: theme.canvas }} />
+    </div>
+  );
+}
+
+// Desktop hero: the three screenshots, the cab in front.
+function ShotFan({ theme }) {
+  return (
+    <div style={{ flex: "0 0 auto", width: 460, height: 520, position: "relative" }} aria-hidden="true">
+      <PhoneShot src="/shots/ticket.webp" alt="" theme={theme} style={{ position: "absolute", left: 0, top: 40, width: 200, transform: "rotate(-6deg)", opacity: 0.95 }} />
+      <PhoneShot src="/shots/record.webp" alt="" theme={theme} style={{ position: "absolute", right: 0, top: 40, width: 200, transform: "rotate(6deg)", opacity: 0.95 }} />
+      <PhoneShot src="/shots/cab.webp" alt="" theme={theme} style={{ position: "absolute", left: 120, top: 0, width: 220 }} />
     </div>
   );
 }
