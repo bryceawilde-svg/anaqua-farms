@@ -41,7 +41,25 @@
          box is tapped, which also left the page sliding left and right. */
       html, body { overscroll-behavior: none; }
       body { margin: 0; overflow-x: clip; -webkit-text-size-adjust: 100%; -webkit-tap-highlight-color: transparent; }
+      /* The text in #root is for crawlers only: with JavaScript on, it used to flash
+         for a moment as a white page before the app's loading screen took over. */
+      .js #root > main { display: none; }
     </style>
+    <script>
+      // Paint the page the app header's colour until the app's loading screen is up
+      // (same accent and dark-mode mix as src/utils/theme.js).
+      (function () {
+        var d = document.documentElement;
+        d.className += " js";
+        try {
+          var a = (localStorage.getItem("boomlog_accent") || "#167a45").replace("#", "");
+          var t = localStorage.getItem("boomlog_dark") === "1" ? 0.55 : 0.18;
+          var c = "#";
+          for (var i = 0; i < 6; i += 2) c += Math.round(parseInt(a.slice(i, i + 2), 16) * (1 - t)).toString(16).padStart(2, "0");
+          if (/^#[0-9a-f]{6}$/.test(c)) d.style.background = c;
+        } catch (e) { /* no storage: plain page */ }
+      })();
+    </script>
   </head>
   <body>
     <div id="root">

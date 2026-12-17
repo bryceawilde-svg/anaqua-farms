@@ -2214,9 +2214,11 @@ export default function App() {
   // loading screen, and an effect that ran then never saw the header and left the
   // 74px guess in place, so the top of each screen sat under the header.
   const headerStopRef          = useRef(null);
+  const headerElRef            = useRef(null);
   const headerRef = useCallback((el) => {
     headerStopRef.current?.();
     headerStopRef.current = null;
+    headerElRef.current = el;
     if (!el) return;
     const measure = () => setHeaderH(el.offsetHeight);
     measure();
@@ -2237,6 +2239,14 @@ export default function App() {
     };
   }, []);
   const [headerH, setHeaderH]  = useState(74);
+  // The header is a different height on each tab (Tickets adds the Tickets | Scouting
+  // row, Library its sub-tabs, Cab neither). The ResizeObserver above only updates
+  // after the new tab has painted, so for a frame the page sat at the old tab's
+  // padding — under the header, then jumping down. Re-measure before paint instead;
+  // setHeaderH bails out when the height hasn't changed.
+  useLayoutEffect(() => {
+    if (headerElRef.current) setHeaderH(headerElRef.current.offsetHeight);
+  }); // eslint-disable-line react-hooks/exhaustive-deps -- every render; settles in one pass
   // The cab fills this slot with the open ticket's header instead of "Cab".
   const [cabHeaderEl,  setCabHeaderEl]  = useState(null);
   const [cabDetailOpen, setCabDetailOpen] = useState(false);
@@ -2298,6 +2308,12 @@ export default function App() {
     if (error) throw new Error(await aiErrorMessage(error));
     return JSON.parse(data.result);
   }
+
+  // index.html paints the page the header colour while the app loads (so the
+  // crawler text there never flashes up); hand the background back once it has.
+  useEffect(() => {
+    if (!authLoading) document.documentElement.style.removeProperty("background");
+  }, [authLoading]);
 
   // ── Auth effects & handlers
   useEffect(() => {
