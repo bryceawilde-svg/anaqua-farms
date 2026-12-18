@@ -7974,7 +7974,13 @@ export default function App() {
                     </select>
                   );
 
+                  // Every farm gets its link from the database when it is created, so this
+                  // only shows if a farm's link was revoked by hand. It is the way back.
                   if (!link) return (
+                    <>
+                    <div style={{ ...noteT, marginBottom:8 }}>
+                      This farm has no active posting link. Make one, then print the poster.
+                    </div>
                     <div style={{ display:"flex", gap:6, alignItems:"flex-end", flexWrap:"wrap", marginBottom:4 }}>
                       <div style={{ flex:"1 1 130px", minWidth:0 }}>
                         <label style={{ ...labelT, marginBottom:5 }}>Show the last</label>
@@ -7985,6 +7991,7 @@ export default function App() {
                         {reiWorking ? "…" : "Create posting"}
                       </button>
                     </div>
+                    </>
                   );
 
                   const url = reiPostingUrl(link.token);
