@@ -20,7 +20,9 @@ export default function CostButton({ theme, lines, acresPerLoad, totalAcres, isM
   const [open, setOpen] = useState(false);
   const [pos, setPos] = useState(null);
   const spot = spotLessPct > 0 && spotLessPct < 100;
-  const [sprayedPct, setSprayedPct] = useState("");
+  // null until the user types, so clearing the box leaves it empty instead of
+  // snapping back to the ticket's estimate.
+  const [sprayedPct, setSprayedPct] = useState(null);
   const ref = useRef(null);
 
   // Fixed to the window so a card's overflow can't clip it; follows the chip on
@@ -32,14 +34,25 @@ export default function CostButton({ theme, lines, acresPerLoad, totalAcres, isM
 
   useEffect(() => {
     if (!open) return;
-    const close = (e) => { if (ref.current && !ref.current.contains(e.target)) setOpen(false); };
+    // Close on a tap outside, not on the start of a touch: a drag to scroll
+    // moves the finger (or is cancelled by the browser) and leaves it open.
+    let down = null;
+    const start = (e) => { down = ref.current && !ref.current.contains(e.target) ? { x: e.clientX, y: e.clientY } : null; };
+    const end = (e) => {
+      if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 10) setOpen(false);
+      down = null;
+    };
+    const cancel = () => { down = null; };
     const esc = (e) => { if (e.key === "Escape") setOpen(false); };
-    document.addEventListener("pointerdown", close);
+    document.addEventListener("pointerdown", start);
+    document.addEventListener("pointerup", end);
+    document.addEventListener("pointercancel", cancel);
     document.addEventListener("keydown", esc);
     window.addEventListener("resize", place);
     window.addEventListener("scroll", place, true);
     return () => {
-      document.removeEventListener("pointerdown", close); document.removeEventListener("keydown", esc);
+      document.removeEventListener("pointerdown", start); document.removeEventListener("pointerup", end);
+      document.removeEventListener("pointercancel", cancel); document.removeEventListener("keydown", esc);
       window.removeEventListener("resize", place); window.removeEventListener("scroll", place, true);
     };
   }, [open]);
@@ -48,7 +61,7 @@ export default function CostButton({ theme, lines, acresPerLoad, totalAcres, isM
 
   const priced   = lines.filter(l => l.costPerAcre != null);
   const missing  = lines.length - priced.length;
-  const pctNum   = parseFloat(sprayedPct === "" ? 100 - spotLessPct : sprayedPct);
+  const pctNum   = sprayedPct == null ? 100 - spotLessPct : parseFloat(sprayedPct);
   const coverage = spot ? (pctNum >= 0 && pctNum <= 100 ? pctNum / (100 - spotLessPct) : null) : 1;
   const mixPerAcre = priced.reduce((s, l) => s + l.costPerAcre, 0);
   const perAcre  = coverage == null ? null : mixPerAcre * coverage;
@@ -86,10 +99,13 @@ export default function CostButton({ theme, lines, acresPerLoad, totalAcres, isM
               {spot && (
                 <label style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 9, fontSize: 12, color: theme.ink2 }}>
                   Spot spray:
-                  <input type="number" min="0" max="100" step="1" inputMode="decimal"
-                    value={sprayedPct === "" ? String(+(100 - spotLessPct).toFixed(1)) : sprayedPct}
-                    onChange={e => setSprayedPct(e.target.value)}
-                    style={{ width: 54, padding: "3px 6px", fontSize: 13, borderRadius: 7, border: `1.5px solid ${theme.line}`,
+                  {/* 16px font: iOS zooms the page into any smaller input on focus. */}
+                  <input type="text" inputMode="decimal" enterKeyHint="done" maxLength={5}
+                    value={sprayedPct == null ? String(+(100 - spotLessPct).toFixed(1)) : sprayedPct}
+                    onChange={e => setSprayedPct(e.target.value.replace(/[^0-9.]/g, ""))}
+                    onFocus={e => e.target.select()}
+                    onKeyDown={e => { if (e.key === "Enter") e.target.blur(); }}
+                    style={{ width: 58, padding: "3px 6px", fontSize: 16, borderRadius: 7, border: `1.5px solid ${theme.line}`,
                       background: theme.card, color: theme.ink, fontFamily: "'Space Grotesk',monospace", fontWeight: 700 }} />
                   % of field sprayed
                 </label>
