@@ -10,6 +10,7 @@ import { hazardLine, hazardsAtRiskFor, goodWinds, groupByWind, windList, parseHo
 import { DriftEditor, DriftBadge } from "./DriftRisks";
 import { AcresInput, AcresEditedTag } from "./FieldAcres";
 import { acresEditMark } from "./acresEdit.js";
+import { sharedBoundaryIndex } from "./utils/sharedBoundary";
 import { EMPTY_FIELD_FILTERS, makeFieldFilter, countFieldFilters, lastSprayedByField, sprayedDaysAgo, lastProductByField, daysAgo } from "./fieldFilters";
 import FieldImport from "./FieldImport";
 import CropYears from "./CropYears";
@@ -2649,6 +2650,8 @@ export default function App() {
     return () => { live = false; };
   }, [session, currentOrg?.id]);
   const cropIdx = React.useMemo(() => cropYearIndex(fieldCrops || []), [fieldCrops]);
+  // Fields kept separately on one boundary (id → the others on it).
+  const sharedBoundary = React.useMemo(() => sharedBoundaryIndex(fieldLibrary), [fieldLibrary]);
 
   // ── Load all data from Supabase on session change + Realtime subscription
   useEffect(() => {
@@ -6387,6 +6390,11 @@ export default function App() {
                         <div style={{ flex:1, minWidth:0 }}>
                           <div style={{ fontSize:14, fontWeight:700, color: theme.ink }}>{f.name}</div>
                           <div style={{ fontSize:11.5, color: theme.mut, marginBottom:6 }}>{[f.farm, f.crop || "No crop set"].filter(Boolean).join(" · ")}</div>
+                          {sharedBoundary.has(f.id) && (
+                            <div style={{ fontSize:11, color: theme.blue, fontWeight:700, marginTop:-3, marginBottom:6 }}>
+                              Boundary shared with {sharedBoundary.get(f.id).map(o => o.name).join(", ")}
+                            </div>
+                          )}
                           {fieldTraits.length > 0 && (
                             <div style={{ display:"flex", flexWrap:"wrap", gap:5 }}>
                               {fieldTraits.map(t => <span key={t} style={{ background: theme.tintBlue, color: theme.blue, borderRadius:6, padding:"3px 8px", fontSize:10.5, fontWeight:700, whiteSpace:"nowrap" }}>{t}</span>)}
@@ -6531,6 +6539,12 @@ export default function App() {
                               {f.boundary
                                 ? <span style={{ background: theme.tintGreen, color: theme.onGreen, borderRadius:4, padding:"1px 7px", fontSize:10, fontWeight:700 }}>✓ boundary</span>
                                 : <span style={{ color: theme.mut, fontSize:11 }}>—</span>}
+                              {sharedBoundary.has(f.id) && (
+                                <div style={{ fontSize:10.5, color: theme.blue, fontWeight:700, marginTop:3 }}
+                                  title="These fields use the same boundary. Maps draw it once with a dashed edge and name both.">
+                                  Shared with {sharedBoundary.get(f.id).map(o => o.name).join(", ")}
+                                </div>
+                              )}
                             </td>
                             <td style={{ ...td, whiteSpace:"nowrap" }}>
                               {isOwner ? (
