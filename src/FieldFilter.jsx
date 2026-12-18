@@ -8,6 +8,7 @@ export default function FieldFilter({ value, onChange, fields, tickets, matchCou
   const active = countFieldFilters(value);
 
   const crops = [...new Set(fields.map(f => f.crop).filter(Boolean))].sort();
+  const farms = [...new Set(fields.map(f => f.farm).filter(Boolean))].sort();
   // Products from ticket history, most used first
   // Residual (pre-emerge) herbicides first, then most used
   const useCount = {};
@@ -24,7 +25,7 @@ export default function FieldFilter({ value, onChange, fields, tickets, matchCou
 
   const toggle = (key, item) => onChange({
     ...value,
-    [key]: value[key].includes(item) ? value[key].filter(x => x !== item) : [...value[key], item],
+    [key]: (value[key] || []).includes(item) ? value[key].filter(x => x !== item) : [...(value[key] || []), item],
   });
 
   const chip = (on, label, onClick, key) => (
@@ -76,6 +77,7 @@ export default function FieldFilter({ value, onChange, fields, tickets, matchCou
 
       {open && (
         <div style={{ marginTop: 8, border: `1px solid ${theme.line}`, borderRadius: 12, padding: "12px 12px 10px", background: theme.fill }}>
+          {farms.length > 1 && group("Farm", farms.map(c => chip((value.farms || []).includes(c), c, () => toggle("farms", c), `farm-${c}`)))}
           {crops.length > 0 && group("Crop (field library)", crops.map(c => chip(value.crops.includes(c), c, () => toggle("crops", c))))}
           {group("Season", SEASONS.map(s => chip(value.seasons.includes(s.key), s.label, () => toggle("seasons", s.key), s.key)))}
           {group("Not sprayed in the last", <>

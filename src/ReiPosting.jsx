@@ -1,4 +1,6 @@
 // Public REI posting — what a worker sees after scanning the QR at a field gate.
+// Laid out like the old REI Google Sheet: one line per product per field, red while
+// that line's re-entry time is still ahead.
 //
 // Deliberately standalone: no supabase client, no auth, no app imports. The only
 // thing it can reach is the rei-report function with the token from the URL, so a
@@ -20,13 +22,15 @@ const C = {
   green: "#167a45", tintGreen: "#e8f3ec",
   red: "#b4452f", tintRed: "#fbece8",
   amber: "#b9810f", tintAmber: "#faf1da",
+  // Sheet look: grid lines, header bar and the light-red fill the REI sheet used.
+  grid: "#d0d7cc", head: "#2f4a3a", rowRed: "#f4c7c3", rowAmber: "#fce8b2",
 };
 
 function fmtWhen(iso, tz) {
   if (!iso) return "";
   try {
     return new Intl.DateTimeFormat("en-US", {
-      timeZone: tz, month: "numeric", day: "numeric",
+      timeZone: tz, month: "numeric", day: "numeric", year: "numeric",
       hour: "numeric", minute: "2-digit",
     }).format(new Date(iso));
   } catch {
@@ -39,7 +43,7 @@ function fmtDay(ymd, tz) {
   if (!m) return ymd || "";
   try {
     return new Intl.DateTimeFormat("en-US", {
-      timeZone: tz, month: "numeric", day: "numeric", year: "2-digit",
+      timeZone: tz, month: "numeric", day: "numeric", year: "numeric",
     }).format(new Date(Date.UTC(+m[1], +m[2] - 1, +m[3], 12)));
   } catch {
     return ymd;
@@ -109,24 +113,40 @@ export default function ReiPosting({ token }) {
 
   const tz = data?.org?.timezone || "UTC";
 
-  // A field is restricted while any outstanding re-entry instant is in the future.
-  // An unreadable REI never reads as safe — it is called out for a human to settle.
-  const { restricted, unknown, safe } = useMemo(() => {
-    const out = { restricted: [], unknown: [], safe: [] };
-    for (const f of data?.fields ?? []) {
-      const until = f.restrictedUntil ? new Date(f.restrictedUntil).getTime() : null;
-      if (until && until > now) out.restricted.push({ ...f, until });
-      else if (f.unknown)       out.unknown.push(f);
-      else                      out.safe.push(f);
+  // One line per product per field, as the old REI sheet had it. A line is red
+  // while its own re-entry instant is still ahead; an unreadable REI is amber and
+  // never reads as clear.
+  const lines = useMemo(() => (data?.applications ?? []).map(a => {
+    const until = a.restrictedUntil ? new Date(a.restrictedUntil).getTime() : null;
+    // No end time means no instant to count from: that is not the same as clear.
+    const status = !a.reiKnown ? "unknown"
+                 : !until      ? "untimed"
+                 : until > now ? "restricted" : "clear";
+    return { ...a, until, status };
+  }), [data, now]);
+
+  // Field-level count for the header: a field is out while any line on it is.
+  const summary = useMemo(() => {
+    const out = new Map();
+    for (const l of lines) {
+      const cur = out.get(l.field) || { restricted: false, unknown: false };
+      if (l.status === "restricted") cur.restricted = true;
+      if (l.status === "unknown" || l.status === "untimed") cur.unknown = true;
+      out.set(l.field, cur);
     }
-    out.restricted.sort((a, b) => b.until - a.until);
-    return out;
-  }, [data, now]);
+    const vals = [...out.values()];
+    const nextClear = lines.filter(l => l.status === "restricted").map(l => l.until).sort((a, b) => a - b)[0];
+    return {
+      restricted: vals.filter(v => v.restricted).length,
+      unknown:    vals.filter(v => v.unknown && !v.restricted).length,
+      nextClear,
+    };
+  }, [lines]);
 
   if (error) {
     return (
       <Shell>
-        <div style={{ ...card, borderColor: C.red, background: C.tintRed, textAlign: "center" }}>
+        <div style={{ ...card, borderColor: C.red, background: C.tintRed, textAlign: "center", maxWidth: 520, margin: "0 auto" }}>
           <div style={{ fontSize: 17, fontWeight: 800, color: C.red, marginBottom: 6 }}>Posting unavailable</div>
           <div style={{ fontSize: 14, color: C.ink2 }}>{error}</div>
         </div>
@@ -135,20 +155,21 @@ export default function ReiPosting({ token }) {
   }
 
   if (!data) {
-    return <Shell><div style={{ ...card, textAlign: "center", color: C.mut, fontSize: 14 }}>Loading field status…</div></Shell>;
+    return <Shell><div style={{ ...card, textAlign: "center", color: C.mut, fontSize: 14, maxWidth: 520, margin: "0 auto" }}>Loading field status…</div></Shell>;
   }
 
   return (
     <Shell>
-      <div style={{ marginBottom: 14 }}>
-        <div style={{ fontSize: 12, fontWeight: 800, letterSpacing: 0.8, color: C.green, textTransform: "uppercase" }}>
-          Field re-entry status
+      <div style={{ marginBottom: 10 }}>
+        <div style={{ fontSize: 13, fontWeight: 800, color: C.ink2 }}>{data.org.name}</div>
+        <div style={{ fontSize: 20, fontWeight: 800, color: C.ink, lineHeight: 1.2 }}>REI Field Re-Entry Report</div>
+        <div style={{ fontSize: 12.5, color: C.ink2, marginTop: 3 }}>
+          Live as of {fmtWhen(new Date(now).toISOString(), tz)} · {lines.length} application line{lines.length === 1 ? "" : "s"} · last {data.windowDays} days
         </div>
-        <div style={{ fontSize: 22, fontWeight: 800, color: C.ink, lineHeight: 1.2, marginTop: 2 }}>
-          {data.org.name}
-        </div>
-        <div style={{ fontSize: 12.5, color: C.mut, marginTop: 4 }}>
-          Live as of {fmtWhen(new Date(now).toISOString(), tz)} · last {data.windowDays} days
+        <div style={{ display: "flex", flexWrap: "wrap", gap: "4px 14px", alignItems: "center", marginTop: 7, fontSize: 12.5, color: C.ink2 }}>
+          <Legend bg={C.rowRed} label="Red = still restricted — do not enter" />
+          <Legend bg={C.rowAmber} label="Amber = REI or finish time not recorded — treat as restricted" />
+          <Legend bg="#fff" label="No color = safe to enter" />
         </div>
       </div>
 
@@ -159,79 +180,152 @@ export default function ReiPosting({ token }) {
         </Banner>
       )}
 
-      {restricted.length === 0 && unknown.length === 0 && (
-        <div style={{ ...card, borderColor: C.green, background: C.tintGreen, textAlign: "center", padding: "22px 16px" }}>
-          <div style={{ fontSize: 19, fontWeight: 800, color: C.green }}>No fields are restricted</div>
-          <div style={{ fontSize: 13.5, color: C.ink2, marginTop: 5 }}>
-            Every re-entry interval from the last {data.windowDays} days has passed.
-          </div>
-        </div>
-      )}
+      <div style={{
+        background: summary.restricted || summary.unknown ? C.tintRed : C.tintGreen,
+        border: `1.5px solid ${summary.restricted || summary.unknown ? C.red : C.green}`,
+        borderRadius: 8, padding: "8px 12px", marginBottom: 10,
+        fontSize: 14, fontWeight: 800, color: summary.restricted || summary.unknown ? C.red : C.green,
+      }}>
+        {summary.restricted === 0 && summary.unknown === 0
+          ? "No fields are restricted right now."
+          : <>
+              {summary.restricted > 0 && `${summary.restricted} field${summary.restricted > 1 ? "s" : ""} restricted`}
+              {summary.restricted > 0 && summary.unknown > 0 && " · "}
+              {summary.unknown > 0 && `${summary.unknown} more to check with the office`}
+              {summary.nextClear && (
+                <span style={{ fontWeight: 600, color: C.ink2 }}>
+                  {" "}· next line clears in {fmtRemaining(summary.nextClear - now)}
+                </span>
+              )}
+            </>}
+      </div>
 
-      {restricted.length > 0 && (
-        <Section title={`Do not enter — ${restricted.length} field${restricted.length > 1 ? "s" : ""}`} tone="red">
-          {restricted.map(f => (
-            <div key={f.field} style={{ ...row, borderLeft: `5px solid ${C.red}`, background: C.tintRed }}>
-              <div style={{ minWidth: 0 }}>
-                <div style={{ fontSize: 16.5, fontWeight: 800, color: C.ink, wordBreak: "break-word" }}>{f.field}</div>
-                <div style={{ fontSize: 12.5, color: C.ink2, marginTop: 2 }}>
-                  Safe to enter {fmtWhen(f.restrictedUntil, tz)}
-                </div>
-              </div>
-              <div style={{ textAlign: "right", flexShrink: 0, marginLeft: 10 }}>
-                <div style={{ fontSize: 15, fontWeight: 800, color: C.red, whiteSpace: "nowrap" }}>
-                  {fmtRemaining(f.until - now)}
-                </div>
-                <div style={{ fontSize: 11, color: C.mut, fontWeight: 700 }}>remaining</div>
-              </div>
-            </div>
-          ))}
-        </Section>
-      )}
-
-      {unknown.length > 0 && (
-        <Section title={`Treat as restricted — ${unknown.length} field${unknown.length > 1 ? "s" : ""}`} tone="amber">
-          <div style={{ fontSize: 12.5, color: C.ink2, marginBottom: 8 }}>
-            A product applied here has no readable re-entry interval on record. Do not enter
-            without checking the product label with the office.
-          </div>
-          {unknown.map(f => (
-            <div key={f.field} style={{ ...row, borderLeft: `5px solid ${C.amber}`, background: C.tintAmber }}>
-              <div style={{ fontSize: 16.5, fontWeight: 800, color: C.ink, wordBreak: "break-word" }}>{f.field}</div>
-              <div style={{ fontSize: 12, color: C.ink2, flexShrink: 0, marginLeft: 10 }}>
-                last applied {fmtDay(f.lastApplied, tz)}
-              </div>
-            </div>
-          ))}
-        </Section>
-      )}
-
-      {safe.length > 0 && (
-        <Section title={`Clear to enter — ${safe.length} field${safe.length > 1 ? "s" : ""}`} tone="green">
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-            {safe.map(f => (
-              <span key={f.field} style={{
-                background: C.tintGreen, color: "#0f5c33", borderRadius: 9,
-                padding: "5px 10px", fontSize: 13.5, fontWeight: 700,
-              }}>{f.field}</span>
-            ))}
-          </div>
-        </Section>
-      )}
+      <ReiTable lines={lines} now={now} tz={tz} />
 
       <PostingContacts contacts={data.postingContacts} />
 
-      <ApplicationLog applications={data.applications} windowDays={data.windowDays} tz={tz} />
-
-      <div style={{ fontSize: 11.5, color: C.mut, lineHeight: 1.5, marginTop: 18, paddingBottom: 24 }}>
+      <div style={{ fontSize: 11.5, color: C.mut, lineHeight: 1.5, marginTop: 14, paddingBottom: 24, maxWidth: 900 }}>
         Re-entry times are the minimum interval stated on each product label, measured from the
-        end of application. Where a tank mix was applied, the longest interval governs the field.
-        Applications stay on this posting for at least {data.displayDaysAfterRei ?? 30} days after
-        their re-entry interval ends. This is not a substitute for the product label.
+        end of application. Where a tank mix was applied, stay out until every line for that field
+        is clear. Applications stay on this posting for at least {data.displayDaysAfterRei ?? 30} days
+        after their re-entry interval ends. This is not a substitute for the product label.
       </div>
     </Shell>
   );
 }
+
+function Legend({ bg, label }) {
+  return (
+    <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
+      <span style={{ width: 13, height: 13, background: bg, border: `1px solid ${C.grid}`, borderRadius: 2, flexShrink: 0 }} />
+      {label}
+    </span>
+  );
+}
+
+// The sheet's columns, plus a live "Time left" and the SDS link the display needs.
+const COLS = [
+  { key: "date",    label: "Date" },
+  { key: "start",   label: "Start Time" },
+  { key: "end",     label: "Stop Time" },
+  { key: "field",   label: "Location / Field", sticky: true },
+  { key: "acres",   label: "Acres", num: true },
+  { key: "crop",    label: "Crop / Site" },
+  { key: "pest",    label: "Target Pest" },
+  { key: "product", label: "Product Name" },
+  { key: "ai",      label: "Active Ingredient" },
+  { key: "epa",     label: "EPA Reg #" },
+  { key: "rate",    label: "Rate / Acre" },
+  { key: "total",   label: "Total Applied" },
+  { key: "rei",     label: "REI" },
+  { key: "reentry", label: "Earliest Re-Entry" },
+  { key: "left",    label: "Time Left" },
+  { key: "sds",     label: "SDS" },
+];
+
+function ReiTable({ lines, now, tz }) {
+  if (!lines.length) {
+    return (
+      <div style={{ ...card, color: C.mut, fontSize: 13.5, textAlign: "center" }}>
+        No applications on record for this period.
+      </div>
+    );
+  }
+
+  const cell = (l, key) => {
+    switch (key) {
+      case "date":    return fmtDay(l.date, tz);
+      case "start":   return l.start || "--";
+      case "end":     return l.end || "--";
+      case "field":   return l.field;
+      case "acres":   return l.acres ?? "--";
+      case "crop":    return l.crop || "--";
+      case "pest":    return l.pest || "--";
+      case "product": return l.product;
+      case "ai":      return l.activeIngredient || "--";
+      case "epa":     return l.epa || "--";
+      case "rate":    return l.rate || "--";
+      case "total":   return l.totalApplied || "--";
+      case "rei":     return l.reiKnown ? l.rei : (l.rei || "not recorded");
+      case "reentry":
+        if (!l.reiKnown) return "Check label";
+        if (l.status === "untimed") return "No finish time logged";
+        return l.restrictedUntil
+          ? <>{fmtWhen(l.restrictedUntil, tz)}{l.estimated && <div style={{ fontSize: 10.5, fontWeight: 700, color: C.amber }}>scheduled time — finish not logged</div>}</>
+          : "--";
+      case "left":
+        if (l.status === "unknown" || l.status === "untimed") return <b style={{ color: C.amber }}>Ask office</b>;
+        if (l.status === "restricted") return <b style={{ color: C.red }}>{fmtRemaining(l.until - now)}</b>;
+        return <span style={{ color: C.green, fontWeight: 700 }}>Clear</span>;
+      case "sds": {
+        const href = safeUrl(l.sdsUrl);
+        return href
+          ? <a href={href} target="_blank" rel="noopener noreferrer" style={{ color: C.green, fontWeight: 700 }}>SDS</a>
+          : <span style={{ color: C.amber, fontWeight: 700 }}>none on file</span>;
+      }
+      default: return "";
+    }
+  };
+
+  return (
+    <div style={{ overflowX: "auto", border: `1px solid ${C.grid}`, background: "#fff", WebkitOverflowScrolling: "touch" }}>
+      <table style={{ borderCollapse: "separate", borderSpacing: 0, fontSize: 12.5, color: C.ink, width: "100%" }}>
+        <thead>
+          <tr>
+            {COLS.map(c => (
+              <th key={c.key} style={{
+                ...td, background: C.head, color: "#fff", fontWeight: 800, textAlign: "left",
+                position: c.sticky ? "sticky" : undefined, left: c.sticky ? 0 : undefined, zIndex: c.sticky ? 2 : undefined,
+              }}>{c.label}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {lines.map((l, i) => {
+            const bg = l.status === "restricted" ? C.rowRed : l.status === "clear" ? "#fff" : C.rowAmber;
+            return (
+              <tr key={i}>
+                {COLS.map(c => (
+                  <td key={c.key} style={{
+                    ...td, background: bg, textAlign: c.num ? "right" : "left",
+                    fontWeight: c.sticky ? 800 : undefined,
+                    position: c.sticky ? "sticky" : undefined, left: c.sticky ? 0 : undefined, zIndex: c.sticky ? 1 : undefined,
+                    boxShadow: c.sticky ? `inset -1px 0 0 ${C.grid}` : undefined,
+                  }}>{cell(l, c.key)}</td>
+                ))}
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+const td = {
+  padding: "6px 9px", borderRight: `1px solid ${C.grid}`, borderBottom: `1px solid ${C.grid}`,
+  whiteSpace: "nowrap", verticalAlign: "top",
+};
 
 function PostingContacts({ contacts }) {
   const medical = contacts?.medical || {};
@@ -274,110 +368,9 @@ function PostingContacts({ contacts }) {
   );
 }
 
-function ApplicationLog({ applications, windowDays, tz }) {
-  // Open by default. This is the application information the posting exists to
-  // display; behind a closed accordion it is not being displayed.
-  const [open, setOpen] = useState(true);
-
-  return (
-    <div style={{ marginTop: 16 }}>
-      <button onClick={() => setOpen(o => !o)} style={{
-        width: "100%", background: C.card, border: `1.5px solid ${C.line}`, borderRadius: 12,
-        padding: "13px 15px", fontSize: 14, fontWeight: 700, color: C.ink,
-        display: "flex", justifyContent: "space-between", alignItems: "center",
-        cursor: "pointer", fontFamily: "inherit",
-      }}>
-        <span>Application information · last {windowDays} days</span>
-        <span style={{ color: C.mut, fontWeight: 600, fontSize: 12.5 }}>
-          {applications.length} {open ? "▲" : "▼"}
-        </span>
-      </button>
-
-      {open && (
-        <div style={{ marginTop: 8, display: "flex", flexDirection: "column", gap: 8 }}>
-          {applications.length === 0 && (
-            <div style={{ ...card, color: C.mut, fontSize: 13.5, textAlign: "center" }}>
-              No applications on record for this period.
-            </div>
-          )}
-          {applications.map((a, i) => (
-            <div key={i} style={{ ...card, padding: "11px 13px" }}>
-              <div style={{ display: "flex", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
-                <div style={{ fontSize: 14.5, fontWeight: 800, color: C.ink }}>{a.field}</div>
-                <div style={{ fontSize: 12.5, color: C.ink2, whiteSpace: "nowrap" }}>
-                  {fmtDay(a.date, tz)}
-                  {a.start || a.end ? ` · ${a.start || "?"} to ${a.end || "?"}` : ""}
-                </div>
-              </div>
-              <div style={{ fontSize: 13.5, color: C.ink, marginTop: 5, fontWeight: 600 }}>{a.product}</div>
-              {a.activeIngredient && (
-                <div style={{ fontSize: 12, color: C.ink2, marginTop: 1 }}>{a.activeIngredient}</div>
-              )}
-              <div style={{ display: "flex", flexWrap: "wrap", gap: "3px 12px", marginTop: 6, fontSize: 12, color: C.ink2 }}>
-                {a.epa  && <span>EPA {a.epa}</span>}
-                {a.rate && <span>{a.rate}</span>}
-                {a.acres != null && <span>{a.acres} ac</span>}
-                {a.crop && <span>{a.crop}</span>}
-              </div>
-              <div style={{ display: "flex", alignItems: "center", gap: 7, marginTop: 7, flexWrap: "wrap" }}>
-                <span style={{
-                  background: a.reiKnown ? C.tintGreen : C.tintAmber,
-                  color: a.reiKnown ? "#0f5c33" : C.amber,
-                  borderRadius: 7, padding: "3px 8px", fontSize: 12, fontWeight: 800,
-                }}>
-                  REI {a.reiKnown ? a.rei : (a.rei || "not recorded")}
-                </span>
-                {a.restrictedUntil && (
-                  <span style={{ fontSize: 12, color: C.ink2 }}>
-                    re-entry {fmtWhen(a.restrictedUntil, tz)}
-                  </span>
-                )}
-                {a.estimated && (
-                  <span style={{ fontSize: 11.5, color: C.amber, fontWeight: 700 }}>
-                    scheduled time — finish not logged
-                  </span>
-                )}
-              </div>
-              <div style={{ marginTop: 6 }}>
-                {safeUrl(a.sdsUrl) ? (
-                  <a href={safeUrl(a.sdsUrl)} target="_blank" rel="noopener noreferrer"
-                    style={{ fontSize: 13, fontWeight: 800, color: C.green }}>
-                    Safety data sheet →
-                  </a>
-                ) : (
-                  <span style={{ fontSize: 12, color: C.amber, fontWeight: 700 }}>
-                    No safety data sheet on file for this product
-                  </span>
-                )}
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
-
 const card = {
   background: C.card, border: `1.5px solid ${C.line}`, borderRadius: 14, padding: "15px 16px",
 };
-
-const row = {
-  display: "flex", justifyContent: "space-between", alignItems: "center",
-  borderRadius: 11, padding: "12px 13px", marginBottom: 7,
-};
-
-function Section({ title, tone, children }) {
-  const color = tone === "red" ? C.red : tone === "amber" ? C.amber : C.green;
-  return (
-    <div style={{ marginBottom: 16 }}>
-      <div style={{ fontSize: 13, fontWeight: 800, color, textTransform: "uppercase", letterSpacing: 0.5, marginBottom: 8 }}>
-        {title}
-      </div>
-      {children}
-    </div>
-  );
-}
 
 function Banner({ tone, children }) {
   const color = tone === "amber" ? C.amber : C.red;
@@ -393,11 +386,11 @@ function Banner({ tone, children }) {
 function Shell({ children }) {
   return (
     <div style={{
-      minHeight: "100vh", background: C.canvas, padding: "18px 16px 0",
+      minHeight: "100vh", background: "#f6f7f4", padding: "14px 12px 0",
       fontFamily: "'Hanken Grotesk', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif",
       WebkitTextSizeAdjust: "100%",
     }}>
-      <div style={{ maxWidth: 560, margin: "0 auto" }}>{children}</div>
+      <div style={{ maxWidth: 1600, margin: "0 auto" }}>{children}</div>
     </div>
   );
 }
