@@ -386,7 +386,10 @@ function Banner({ tone, children }) {
 function Shell({ children }) {
   return (
     <div style={{
-      minHeight: "100vh", background: "#f6f7f4", padding: "14px 12px 0",
+      minHeight: "100vh", background: "#f6f7f4",
+      // The app is edge-to-edge (viewport-fit=cover), so on a phone the page would
+      // start under the clock and battery. Clear the status bar and the notch sides.
+      padding: "calc(14px + env(safe-area-inset-top)) calc(12px + env(safe-area-inset-right)) 0 calc(12px + env(safe-area-inset-left))",
       fontFamily: "'Hanken Grotesk', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif",
       WebkitTextSizeAdjust: "100%",
     }}>
