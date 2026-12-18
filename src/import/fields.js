@@ -257,8 +257,18 @@ export function plannedChanges(r, field, opts) {
     : opts.acresFromBoundary || r.acres == null ? r.areaAcres : r.acres;
   if (newAcres != null && Math.abs((parseFloat(field.acres) || 0) - newAcres) >= 0.05)
     ch.push({ what: "acres", label: `Acres ${fmt(field.acres)} → ${fmt(newAcres)}`, value: newAcres });
-  if (r.crop && opts.cropOf(r.crop) !== (field.crop || ""))
-    ch.push({ what: "crop", label: `Crop ${field.crop || "none"} → ${opts.cropOf(r.crop)}`, value: opts.cropOf(r.crop) });
+  // With crop years started, a crop goes to this year's plan; the field's crop only
+  // changes when the crop is already marked Planted (then it's a correction).
+  const cy = opts.cropYear;
+  const row = cy ? cy.rowOf(field.id) : null;
+  const toPlan = cy && row?.status !== "planted";
+  if (r.crop && toPlan) {
+    const seq = row?.status === "harvested" ? 2 : row?.seq || 1;
+    const current = row?.status === "harvested" ? "" : row?.crop || "";
+    if (!(row?.status === "harvested" && row.seq === 2) && opts.cropOf(r.crop) !== current)
+      ch.push({ what: "plannedCrop", label: `${cy.year}${seq === 2 ? " 2nd" : ""} crop ${current || "not planned"} → ${opts.cropOf(r.crop)} (planned)`, value: opts.cropOf(r.crop), seq });
+  } else if (r.crop && opts.cropOf(r.crop) !== (field.crop || ""))
+    ch.push({ what: "crop", label: `Crop ${field.crop || "none"} → ${opts.cropOf(r.crop)}`, value: opts.cropOf(r.crop), seq: row?.seq });
   if (r.farm && clean(r.farm) !== clean(field.farm))
     ch.push({ what: "farm", label: field.farm ? `Farm ${field.farm} → ${r.farm}` : `Farm: ${r.farm}`, value: r.farm });
   if (r.lat != null && !r.geometry && (Math.abs((field.centroid_lat ?? 999) - r.lat) > 1e-5 || Math.abs((field.centroid_lng ?? 999) - r.lng) > 1e-5))

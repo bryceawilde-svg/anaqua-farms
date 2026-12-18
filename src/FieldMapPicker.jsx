@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 
@@ -13,12 +13,13 @@ const OTHER_COLOR   = "#E000E0";  // magenta for fields outside the selected cro
 
 const isFallow = (c) => /^fallow$/i.test(c || "");
 
-// A Fallow ticket matches fallow fields and fields whose crop is out of season
-// (Pre-Season / Post-Harvest in Crop Season Status); they keep their crop color.
-const matchesCrop = (field, cropFilter, offSeason = []) => {
+// A Fallow ticket matches fallow fields, fields whose crop is out of season
+// (Pre-Season / Post-Harvest in Crop Season Status) and fields whose crop was marked
+// harvested in the crop plan (off.ids); they keep their crop color.
+const matchesCrop = (field, cropFilter, off) => {
   if (!cropFilter) return true;
-  if (isFallow(cropFilter)) return isFallow(field.crop) || offSeason.includes(field.crop);
-  return field.crop === cropFilter;
+  if (isFallow(cropFilter)) return isFallow(field.crop) || off.crops.includes(field.crop) || off.ids.has(field.id);
+  return field.crop === cropFilter && !off.ids.has(field.id);
 };
 
 function fillColor(field, cropFilter, offSeason) {
@@ -47,8 +48,9 @@ function fitVisible(map, entries) {
   map.fitBounds(merged, { padding: [20, 20] });
 }
 
-export default function FieldMapPicker({ fields, selectedFields, onAdd, onRemove, cropFilter, offSeasonCrops = [], filterIds = null }) {
-  const offKey = offSeasonCrops.join("|");
+export default function FieldMapPicker({ fields, selectedFields, onAdd, onRemove, cropFilter, offSeasonCrops: offCrops = [], fallowIds = [], filterIds = null }) {
+  const offKey = offCrops.join("|") + "#" + fallowIds.join(",");
+  const offSeasonCrops = useMemo(() => ({ crops: offCrops, ids: new Set(fallowIds) }), [offKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const filterKey = filterIds ? [...filterIds].sort().join(",") : "";
   const containerRef = useRef(null);
   const mapRef       = useRef(null);
@@ -157,7 +159,7 @@ export default function FieldMapPicker({ fields, selectedFields, onAdd, onRemove
 
   const noGeoCount = fields.filter(f => !f.boundary_geojson).length;
   const legend = cropFilter && isFallow(cropFilter)
-    ? [...offSeasonCrops.map(c => [`${c} (off season)`, CROP_COLORS[c] || DEFAULT_COLOR]), [cropFilter, DEFAULT_COLOR], ["In-season fields", OTHER_COLOR]]
+    ? [...offSeasonCrops.crops.map(c => [`${c} (off season)`, CROP_COLORS[c] || DEFAULT_COLOR]), [cropFilter, DEFAULT_COLOR], ["In-season fields", OTHER_COLOR]]
     : cropFilter
     ? [[cropFilter, CROP_COLORS[cropFilter] || DEFAULT_COLOR], ["Other fields", OTHER_COLOR]]
     : [...Object.entries(CROP_COLORS), ["Other", DEFAULT_COLOR]];

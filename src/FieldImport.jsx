@@ -18,6 +18,8 @@ const ACCEPT = ".zip,.kmz,.kml,.shp,.geojson,.json,.xml,.csv,.txt,.xlsx";
 export default function FieldImport({
   ref, theme, isMobile, ui, fieldLibrary, setFieldLibrary, supabase, orgId, userId,
   orgCrops, saveOrgCrops, cropsList, showToast, showDrop = true,
+  cropYear = null, // { year, rowOf(fieldId) } once crop years are started; onCropRows() reloads them
+  onCropRows,
 }) {
   const fileRef = useRef(null);
   const [stage, setStage] = useState("idle"); // idle | reading | review | importing | done
@@ -117,7 +119,7 @@ export default function FieldImport({
     setStage("idle"); setRead(null); setRowState({}); setError(""); setResult(null); setProgress(null);
   };
 
-  const opts = { fillMissingOnly, acresFromBoundary, updateAcres, cropOf };
+  const opts = { fillMissingOnly, acresFromBoundary, updateAcres, cropOf, cropYear };
   const newName = (r) => prefixFarm && r.farm && !norm(r.name).startsWith(norm(r.farm)) ? `${r.farm} - ${r.name}` : r.name;
 
   // Per-row status for the review: what will happen and whether it needs a look.
@@ -142,6 +144,9 @@ export default function FieldImport({
     const failed = [];
     let created = 0, updated = 0;
     const inserts = [];
+    const cropRows = []; // this year's crop for each field (crop years)
+    const cropRow = (fieldId, crop, seq, status) => cropYear && crop &&
+      cropRows.push({ org_id: orgId, field_id: fieldId, crop_year: cropYear.year, seq: seq || 1, crop, status });
     const total = work.length;
     let done = 0;
     for (const { r, s, field, changes } of work) {
@@ -162,6 +167,7 @@ export default function FieldImport({
               const { error: e2 } = await supabase.from("fields").update(extra).eq("id", id).eq("org_id", orgId);
               if (e2) throw e2;
             }
+            cropRow(id, crop, 1, "planted");
             created++;
           } else {
             inserts.push({
@@ -181,7 +187,8 @@ export default function FieldImport({
           } else if (r.extId && !field.fmid) patch.fmid = r.extId;
           for (const c of changes) {
             if (c.what === "acres") patch.acres = c.value;
-            if (c.what === "crop") patch.crop = c.value;
+            if (c.what === "crop") { patch.crop = c.value; cropRow(field.id, c.value, c.seq, "planted"); }
+            if (c.what === "plannedCrop") cropRow(field.id, c.value, c.seq, "planned");
             if (c.what === "farm") patch.farm = c.value;
             if (c.what === "location") { patch.centroid_lat = r.lat; patch.centroid_lng = r.lng; }
           }
@@ -198,10 +205,18 @@ export default function FieldImport({
     }
     if (inserts.length) {
       setProgress({ done, total });
-      const { error } = await supabase.from("fields").insert(inserts);
+      const { data: added, error } = await supabase.from("fields").insert(inserts).select("id, crop");
       if (error) failed.push(`${inserts.length} field${inserts.length > 1 ? "s" : ""} without boundaries: ${error.message}`);
-      else created += inserts.length;
+      else {
+        created += inserts.length;
+        for (const f of added || []) cropRow(f.id, f.crop, 1, "planted");
+      }
     }
+    if (cropRows.length) {
+      const { error } = await supabase.from("field_crops").upsert(cropRows, { onConflict: "field_id,crop_year,seq" });
+      if (error) failed.push(`${cropYear.year} crops: ${error.message}`);
+    }
+    if (cropYear) await onCropRows?.();
     const { data: refreshed } = await supabase.from("fields").select("*, boundary_geojson").order("name");
     if (refreshed) setFieldLibrary(refreshed.map(x => ({ ...x, traits: x.traits || [] })));
 

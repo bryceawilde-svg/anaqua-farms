@@ -10,6 +10,8 @@ import { hazardLine, hazardsAtRiskFor, goodWinds, groupByWind, windList, parseHo
 import { DriftEditor, DriftBadge } from "./DriftRisks";
 import { EMPTY_FIELD_FILTERS, makeFieldFilter, countFieldFilters, lastSprayedByField, sprayedDaysAgo, lastProductByField, daysAgo } from "./fieldFilters";
 import FieldImport from "./FieldImport";
+import CropYears from "./CropYears";
+import { cropYearIndex, loadFieldCrops, residualCarryover, fmtShortDate } from "./cropYearData.js";
 import { readTableRows } from "./import/readers";
 import { detectChemColumns, CHEM_ROLE_LABELS } from "./import/chemicals";
 import ApplicatorView from "./ApplicatorView";
@@ -1904,6 +1906,8 @@ export default function App() {
   const [nonLicensed,   setNonLicensed]   = useState([]);
   const [tickets,       setTickets]       = useState([]);
   const [cropSeasons,   setCropSeasons]   = useState({});
+  // Crop years (field_crops): null until loaded or when the table isn't there yet.
+  const [fieldCrops,    setFieldCrops]    = useState(null);
   const [view,          setView]          = useState("log"); // open on the Tickets list
   const [expandedTicket, setExpandedTicket] = useState(null);  // ticket id
   const [calcTicketId,  setCalcTicketId]  = useState(null);  // partial-load calculator
@@ -2634,6 +2638,16 @@ export default function App() {
       chatBottomRef.current.scrollIntoView({ behavior: "smooth" });
   }, [chatMessages, chatOpen]);
 
+  // Crop years load on their own, scoped to the org, so the app works the same
+  // before the field_crops migration is applied.
+  useEffect(() => {
+    if (!session || !currentOrg?.id) { setFieldCrops(null); return; }
+    let live = true;
+    loadFieldCrops(supabase, currentOrg.id).then(({ rows, error }) => { if (live) setFieldCrops(error ? null : rows); });
+    return () => { live = false; };
+  }, [session, currentOrg?.id]);
+  const cropIdx = React.useMemo(() => cropYearIndex(fieldCrops || []), [fieldCrops]);
+
   // ── Load all data from Supabase on session change + Realtime subscription
   useEffect(() => {
     if (!session) return;
@@ -2731,10 +2745,16 @@ export default function App() {
   const isFallowCrop = (c) => /^fallow$/i.test(c || "");
   const isOffSeason  = (c) => !!c && !isFallowCrop(c) && (cropSeasons[c] || "in_season") !== "in_season";
   const offSeasonCrops = [...new Set(fieldLibrary.map(f => f.crop).filter(isOffSeason))];
-  const siteForField = (field) => !field.crop ? "" : isOffSeason(field.crop) ? fallowCrop : field.crop;
+  // Crop years: a field whose crop was marked harvested, with nothing planted since,
+  // also counts as fallow (it keeps that crop as its library crop until the new one is planted).
+  const harvestedNow = (field) => !!field?.crop && !isFallowCrop(field.crop) && cropIdx.fallowNow(field.id);
+  const fallowFieldIds = fieldLibrary.filter(harvestedNow).map(f => f.id);
+  const siteForField = (field) => !field.crop ? "" : (isOffSeason(field.crop) || harvestedNow(field)) ? fallowCrop : field.crop;
   const fieldMatchesSite = (field, site) => !!site && (isFallowCrop(site)
-    ? (isFallowCrop(field.crop) || isOffSeason(field.crop))
-    : field.crop === site);
+    ? (isFallowCrop(field.crop) || isOffSeason(field.crop) || harvestedNow(field))
+    : field.crop === site && !harvestedNow(field));
+  // Herbicide tolerances a field starts with for a crop (same defaults as adding a field).
+  const traitsFor = (crop) => (NON_GMO_CROPS.includes(crop) || GRAIN_SORGHUM_CROPS.includes(crop)) ? ["non-gmo"] : [];
   const SEASON_LABEL = { pre_season: "pre-season", post_harvest: "post-harvest" };
 
   // The ticket's crop/site comes from its fields: each field's library crop, or Fallow
@@ -2834,7 +2854,7 @@ export default function App() {
       const crop = f.crop || form.crop || "";
       const fHasGMOTrait = (f.traits || []).some(k => GRAIN_GMO_TRAITS.includes(k));
       const defaultTraits = (NON_GMO_CROPS.includes(f.crop) || (GRAIN_SORGHUM_CROPS.includes(f.crop) && !fHasGMOTrait)) ? ["non-gmo"] : [];
-      return { name: f.name, crop, traits: f.traits || defaultTraits, season: cropSeasons[crop] || "in_season" };
+      return { name: f.name, crop, traits: f.traits || defaultTraits, season: harvestedNow(f) ? "post_harvest" : (cropSeasons[crop] || "in_season") };
     }).filter(Boolean);
     if (!filledRows.length || !fieldsWithTraits.length) { setAiCropSafety(null); return; }
     if (cropSafetyDebounceRef.current) clearTimeout(cropSafetyDebounceRef.current);
@@ -2848,7 +2868,7 @@ export default function App() {
       } catch { setAiCropSafety(null); }
       finally { setAiCropSafetyLoading(false); }
     }, 800);
-  }, [chemIdKey, fieldKey, form.crop, JSON.stringify(cropSeasons)]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [chemIdKey, fieldKey, form.crop, JSON.stringify(cropSeasons), fallowFieldIds.join(",")]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Debounced adjuvant recommendation — fires only when the set of chemicals changes
   useEffect(() => {
@@ -3243,6 +3263,7 @@ export default function App() {
     if (error) { showToast("Failed to save field: " + error.message); return; }
     setFieldLibrary(fl => [...fl, { ...rec, id: data.id }]);
     setNewField({ name:"", acres:"", crop:"", traits:[] });
+    if (cropIdx.started) recordThisYearsCrop(data.id, rec.crop, "planted");
   };
   // Library deletes are immediate and permanent, so ask first (tickets and members already do).
   const confirmDelete = (name, what) =>
@@ -3253,6 +3274,18 @@ export default function App() {
     supabase.from("fields").delete().eq("id", id).then(({ error }) => {
       if (error) showToast("Failed to delete field: " + error.message);
     });
+  };
+  // Crop years: a crop typed on the field itself is the crop in the ground this year.
+  // It goes on this year's latest row; last year's row keeps last year's crop.
+  const recordThisYearsCrop = async (fieldId, crop, status) => {
+    const year = cropIdx.currentYear;
+    const row = cropIdx.currentRow(fieldId);
+    const rec = { org_id: currentOrg?.id, field_id: fieldId, crop_year: year, seq: row?.seq || 1,
+      crop: (crop || "").trim() || null, status: (crop || "").trim() ? status : "planned" };
+    const { error } = await supabase.from("field_crops").upsert(rec, { onConflict: "field_id,crop_year,seq" });
+    if (error) { showToast("Field saved, but its crop year wasn't: " + error.message); return; }
+    const { rows } = await loadFieldCrops(supabase, currentOrg?.id);
+    setFieldCrops(rows);
   };
   // Strip computed columns that PostgREST can't write back to the fields table
   const fieldForWrite = ({ boundary_geojson, ...rest }) => rest; // eslint-disable-line no-unused-vars
@@ -3293,6 +3326,8 @@ export default function App() {
   const saveFieldEdit = () => {
     if (!editFieldDraft.name || !editFieldDraft.acres) return alert("Field name and acres are required.");
     const updated = { ...editFieldDraft, acres: parseFloat(editFieldDraft.acres) };
+    const before = fieldLibrary.find(f => f.id === updated.id);
+    if (cropIdx.started && (before?.crop || "") !== (updated.crop || "")) recordThisYearsCrop(updated.id, updated.crop, "planted");
     setFieldLibrary(fl => fl.map(f => f.id === updated.id ? updated : f));
     supabase.from("fields").upsert(fieldForWrite({ ...updated, user_id: session.user.id, org_id: currentOrg?.id })).then(({ error }) => {
       if (error) showToast("Failed to update field: " + error.message);
@@ -3557,7 +3592,10 @@ export default function App() {
   // History for the filters: every ticket but the one being edited.
   const historyTickets = tickets.filter(t => t.id !== editingId);
   const fieldFilterOn  = countFieldFilters(fieldFilters) > 0;
-  const passesFilter   = makeFieldFilter(fieldFilters, { tickets: historyTickets, cropSeasons });
+  const passesFilter   = makeFieldFilter(fieldFilters, { tickets: historyTickets, cropSeasons, prevCrop: cropIdx.prevCrop });
+  // Residual herbicides sprayed last crop year on fields with a crop planned this year:
+  // a reminder to check the label, never a plant-back interval of our own.
+  const residualCarry  = React.useMemo(() => residualCarryover(historyTickets, cropIdx), [historyTickets, cropIdx]);
   const filterMatches  = fieldFilterOn ? fieldLibrary.filter(passesFilter) : fieldLibrary;
   const filterMatchIds = fieldFilterOn ? new Set(filterMatches.map(f => f.id)) : null;
   const lastSprayed    = fieldFilters.notSprayedDays ? lastSprayedByField(historyTickets) : null;
@@ -4472,6 +4510,8 @@ export default function App() {
                   onShow={() => { if (!fieldMapView) setShowDrop(true); }}
                   theme={theme}
                   isMobile={isMobile}
+                  prevCrop={cropIdx.hasPrevYear ? cropIdx.prevCrop : null}
+                  prevYear={cropIdx.prevYear}
                 />
 
                 {form.selectedFields.length > 0 && (
@@ -4645,6 +4685,7 @@ export default function App() {
                       cropFilter={form.crop.includes(",") ? "" : form.crop}
                       filterIds={filterMatchIds}
                       offSeasonCrops={offSeasonCrops}
+                      fallowIds={fallowFieldIds}
                     />
                     {form.selectedFields.length > 0 && (
                       <div style={{ display:"flex", flexWrap:"wrap", gap:2, marginTop:6 }}>
@@ -4705,7 +4746,7 @@ export default function App() {
                             onMouseEnter={e => e.currentTarget.style.background = theme.fill}
                             onMouseLeave={e => e.currentTarget.style.background="transparent"}
                           >
-                            <span>{f.name}{f.crop && <span style={{ color: fieldMatchesSite(f, form.crop) ? theme.onGreen : theme.mut, fontSize:12, fontWeight: fieldMatchesSite(f, form.crop) ? 700 : 400, marginLeft:6 }}>{f.crop}{isOffSeason(f.crop) ? ` · ${SEASON_LABEL[cropSeasons[f.crop]] || "off season"}` : ""}</span>}{lastSprayed && <span style={{ color: theme.mut, fontSize:12, marginLeft:6 }}>· {sprayedDaysAgo(lastSprayed, f.id) == null ? "never sprayed" : `sprayed ${sprayedDaysAgo(lastSprayed, f.id)}d ago`}</span>}{lastProduct?.[f.id] && <span style={{ color: theme.amber, fontSize:12, fontWeight:700, marginLeft:6 }}>· {lastProduct[f.id].names.join(", ")} {daysAgo(lastProduct[f.id].date)}d ago</span>}</span>
+                            <span>{f.name}{f.crop && <span style={{ color: fieldMatchesSite(f, form.crop) ? theme.onGreen : theme.mut, fontSize:12, fontWeight: fieldMatchesSite(f, form.crop) ? 700 : 400, marginLeft:6 }}>{f.crop}{isOffSeason(f.crop) ? ` · ${SEASON_LABEL[cropSeasons[f.crop]] || "off season"}` : harvestedNow(f) ? " · harvested" : ""}</span>}{(() => { const r = cropIdx.currentRow(f.id); return r?.crop && r.status === "planned" ? <span style={{ color: theme.mut, fontSize:12, marginLeft:6 }}>· {cropIdx.currentYear}: {r.crop} planned</span> : null; })()}{residualCarry[f.id] && <span style={{ color: theme.amber, fontSize:12, fontWeight:700, marginLeft:6 }} title="Check each label's plant-back (rotation) interval before planting">· ⚠ {residualCarry[f.id].map(x => `${x.name} ${fmtShortDate(x.date)}`).join(", ")} in {cropIdx.prevYear}: check plant-back to {cropIdx.currentRow(f.id)?.crop}</span>}{lastSprayed && <span style={{ color: theme.mut, fontSize:12, marginLeft:6 }}>· {sprayedDaysAgo(lastSprayed, f.id) == null ? "never sprayed" : `sprayed ${sprayedDaysAgo(lastSprayed, f.id)}d ago`}</span>}{lastProduct?.[f.id] && <span style={{ color: theme.amber, fontSize:12, fontWeight:700, marginLeft:6 }}>· {lastProduct[f.id].names.join(", ")} {daysAgo(lastProduct[f.id].date)}d ago</span>}</span>
                             <span style={{ color: theme.onGreen, fontWeight:700, fontSize:12, fontFamily:"'Space Grotesk',monospace" }}>{fmtAcresShort(f.acres, isMetric)}</span>
                           </div>
                         ))}
@@ -5999,7 +6040,9 @@ export default function App() {
                 ui={{ cardT, sectionTitleT, labelT, sel, noteT, softBtnT, badgeT, addBtnT, toggleCardT }}
                 fieldLibrary={fieldLibrary} setFieldLibrary={setFieldLibrary} supabase={supabase}
                 orgId={currentOrg?.id} userId={session.user.id} orgCrops={orgCrops} saveOrgCrops={saveOrgCrops}
-                cropsList={CROPS_LIST} showToast={showToast} />
+                cropsList={CROPS_LIST} showToast={showToast}
+                cropYear={cropIdx.started ? { year: cropIdx.currentYear, rowOf: cropIdx.currentRow } : null}
+                onCropRows={async () => { const { rows, error } = await loadFieldCrops(supabase, currentOrg?.id); if (!error) setFieldCrops(rows); }} />
             )}
             {!isMobile && (<>
 
@@ -6054,6 +6097,15 @@ export default function App() {
             </div>
             )}
             </>)}
+
+            {/* ── Crop year: start a new year, plan and record each field's crop ── */}
+            {fieldCrops && (
+              <CropYears theme={theme} isMobile={isMobile}
+                ui={{ cardT, sectionTitleT, labelT, noteT, softBtnT, badgeT, inp, sel, pillBtn }}
+                fields={fieldLibrary} setFieldLibrary={setFieldLibrary} rows={fieldCrops} setRows={setFieldCrops} idx={cropIdx}
+                tickets={historyTickets} supabase={supabase} orgId={currentOrg?.id} isOwner={isOwner} orgCrops={orgCrops}
+                traitsFor={traitsFor} showToast={showToast} />
+            )}
 
             {/* ── Crop Season Status ──────────────────────────────────────────── */}
             {(() => {

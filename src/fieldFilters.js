@@ -3,7 +3,7 @@ import { isResidual } from "./residualHerbicides.js";
 
 // Within a group the choices are "any of"; across groups a field must match every group in use.
 
-export const EMPTY_FIELD_FILTERS = { farms: [], crops: [], seasons: [], products: [], residual: "", productWindow: "year", planned: "", notSprayedDays: "" };
+export const EMPTY_FIELD_FILTERS = { farms: [], crops: [], prevCrops: [], seasons: [], products: [], residual: "", productWindow: "year", planned: "", notSprayedDays: "" };
 
 export const SEASONS = [
   { key: "pre_season",   label: "Pre-Season" },
@@ -25,7 +25,7 @@ export const PLANNED = [
 ];
 
 export const countFieldFilters = (fl) =>
-  (fl.farms || []).length + fl.crops.length + fl.seasons.length + fl.products.length + (fl.residual ? 1 : 0) + (fl.planned ? 1 : 0) + (fl.notSprayedDays ? 1 : 0);
+  (fl.farms || []).length + (fl.prevCrops || []).length + fl.crops.length + fl.seasons.length + fl.products.length + (fl.residual ? 1 : 0) + (fl.planned ? 1 : 0) + (fl.notSprayedDays ? 1 : 0);
 
 const ticketFieldIds = (t) => (t.selectedFields || []).map(f => f.id);
 export const ticketProducts = (t) => (t.chemicals || []).map(c => c.name).filter(Boolean);
@@ -105,7 +105,8 @@ function plannedFieldIds(tickets) {
   return ids;
 }
 
-export function makeFieldFilter(filters, { tickets, cropSeasons }) {
+// prevCrop(fieldId): the field's crop last crop year (crop years), "" when not known.
+export function makeFieldFilter(filters, { tickets, cropSeasons, prevCrop = () => "" }) {
   if (!countFieldFilters(filters)) return () => true;
   const planned = filters.planned ? plannedFieldIds(tickets) : null;
   const sprayed = filters.products.length || filters.residual === "yes" ? lastProductByField(tickets, filters) : null;
@@ -115,6 +116,7 @@ export function makeFieldFilter(filters, { tickets, cropSeasons }) {
   const minDays = parseInt(filters.notSprayedDays, 10) || 0;
   return (f) =>
     (!filters.farms?.length  || filters.farms.includes(f.farm || "")) &&
+    (!filters.prevCrops?.length || filters.prevCrops.includes(prevCrop(f.id))) &&
     (!filters.crops.length   || filters.crops.includes(f.crop || "")) &&
     (!filters.seasons.length || (f.crop && filters.seasons.includes(cropSeasons[f.crop] || "in_season"))) &&
     (!sprayed || !!sprayed[f.id]) &&
