@@ -256,7 +256,7 @@ export function plannedChanges(r, field, opts) {
     : !opts.updateAcres ? null
     : opts.acresFromBoundary || r.acres == null ? r.areaAcres : r.acres;
   if (newAcres != null && Math.abs((parseFloat(field.acres) || 0) - newAcres) >= 0.05)
-    ch.push({ what: "acres", label: `Acres ${fmt(field.acres)} → ${fmt(newAcres)}`, value: newAcres });
+    ch.push({ what: "acres", label: `Acres ${fmt(field.acres)} → ${fmt(newAcres)}${field.acres_edited_at ? " (replaces acres set by hand)" : ""}`, value: newAcres });
   // With crop years started, a crop goes to this year's plan; the field's crop only
   // changes when the crop is already marked Planted (then it's a correction).
   const cy = opts.cropYear;

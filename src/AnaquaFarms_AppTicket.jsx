@@ -8,6 +8,8 @@ import { AttachmentPicker, AttachmentStrip } from "./Attachments";
 import { attachmentList } from "./utils/attachments";
 import { hazardLine, hazardsAtRiskFor, goodWinds, groupByWind, windList, parseHourly, sprayWindows, windowLabel, SPRAY_MPH, DIRS } from "./utils/drift";
 import { DriftEditor, DriftBadge } from "./DriftRisks";
+import { AcresInput, AcresEditedTag } from "./FieldAcres";
+import { acresEditMark } from "./acresEdit.js";
 import { EMPTY_FIELD_FILTERS, makeFieldFilter, countFieldFilters, lastSprayedByField, sprayedDaysAgo, lastProductByField, daysAgo } from "./fieldFilters";
 import FieldImport from "./FieldImport";
 import CropYears from "./CropYears";
@@ -2655,7 +2657,7 @@ export default function App() {
     async function loadAll() {
       setDbLoading(true);
       const [f, c, p, e, la, nla, t, cs] = await Promise.all([
-        supabase.from("fields").select("*, boundary_geojson").order("name"),
+        supabase.from("fields").select("*, boundary_geojson, boundary_acres").order("name"),
         supabase.from("chemicals").select("*").order("name"),
         supabase.from("pests").select("*").order("name"),
         supabase.from("equipment").select("*").order("name"),
@@ -3196,7 +3198,7 @@ export default function App() {
     });
     if (error) { showToast("Merge failed: " + error.message); setFieldMerging(false); return; }
     // Refresh field library to get updated boundary_geojson
-    const { data } = await supabase.from("fields").select("*, boundary_geojson").order("name");
+    const { data } = await supabase.from("fields").select("*, boundary_geojson, boundary_acres").order("name");
     if (data) setFieldLibrary(data.map(x => ({ ...x, traits: x.traits || [] })));
     setFieldMergeIds(new Set());
     setFieldMergeName("");
@@ -3288,7 +3290,7 @@ export default function App() {
     setFieldCrops(rows);
   };
   // Strip computed columns that PostgREST can't write back to the fields table
-  const fieldForWrite = ({ boundary_geojson, ...rest }) => rest; // eslint-disable-line no-unused-vars
+  const fieldForWrite = ({ boundary_geojson, boundary_acres, ...rest }) => rest; // eslint-disable-line no-unused-vars
 
   const copyBoundary = async (sourceId) => {
     const { error } = await supabase.rpc("copy_field_boundary", {
@@ -3325,8 +3327,9 @@ export default function App() {
 
   const saveFieldEdit = () => {
     if (!editFieldDraft.name || !editFieldDraft.acres) return alert("Field name and acres are required.");
-    const updated = { ...editFieldDraft, acres: parseFloat(editFieldDraft.acres) };
-    const before = fieldLibrary.find(f => f.id === updated.id);
+    const before = fieldLibrary.find(f => f.id === editFieldDraft.id);
+    // Acres typed by hand are marked, so the library shows them as edited.
+    const updated = { ...editFieldDraft, acres: parseFloat(editFieldDraft.acres), ...acresEditMark(before, editFieldDraft) };
     if (cropIdx.started && (before?.crop || "") !== (updated.crop || "")) recordThisYearsCrop(updated.id, updated.crop, "planted");
     setFieldLibrary(fl => fl.map(f => f.id === updated.id ? updated : f));
     supabase.from("fields").upsert(fieldForWrite({ ...updated, user_id: session.user.id, org_id: currentOrg?.id })).then(({ error }) => {
@@ -6324,10 +6327,7 @@ export default function App() {
                                   {editCrop && !orgCrops.includes(editCrop) && <option value={editCrop}>{editCrop} (current)</option>}
                                 </select>
                               </div>
-                              <div>
-                                <label style={{ ...labelT, fontSize:10 }}>Acres</label>
-                                <input type="number" value={editFieldDraft.acres||""} onChange={e=>setEditFieldDraft(d=>({...d,acres:e.target.value}))} style={inp} min="0" step="0.1" />
-                              </div>
+                              <AcresInput field={f} draft={editFieldDraft} setDraft={setEditFieldDraft} inp={inp} labelT={labelT} theme={theme} />
                             </div>
                           </div>
                           {CROP_TRAITS[editCrop] && (
@@ -6351,10 +6351,15 @@ export default function App() {
                             <button onClick={() => setEditingFieldId(null)} style={{ flex:1, padding:10, borderRadius:10, border:`1.5px solid ${theme.inputLine}`, background: theme.card, color: theme.ink2, fontWeight:700, fontSize:13, cursor:"pointer" }}>Cancel</button>
                             <button onClick={saveFieldEdit} style={{ flex:1, padding:10, borderRadius:10, border:"none", background: theme.green, color:"#fff", fontWeight:700, fontSize:13, cursor:"pointer" }}>Save</button>
                           </div>
-                          {/* Delete lives here, not on every row next to Edit, so a slip can't reach it */}
-                          <button onClick={() => { setEditingFieldId(null); deleteField(f.id); }} style={{
-                            width:"100%", marginTop:10, padding:11, borderRadius:10, border:"none", background: theme.tintRed,
-                            color: theme.red, fontWeight:700, fontSize:13, cursor:"pointer", fontFamily:"inherit" }}>Delete field</button>
+                          {/* Drift and Delete live here, not on every row, so a slip can't reach them */}
+                          <div style={{ display:"flex", gap:8, marginTop:10 }}>
+                            <button onClick={() => { setEditingFieldId(null); setDriftFieldId(f.id); }} style={{
+                              flex:1, padding:11, borderRadius:10, border:"none", background: theme.tintAmber,
+                              color: theme.amber, fontWeight:700, fontSize:13, cursor:"pointer", fontFamily:"inherit" }}>Drift risks</button>
+                            <button onClick={() => { setEditingFieldId(null); deleteField(f.id); }} style={{
+                              flex:1, padding:11, borderRadius:10, border:"none", background: theme.tintRed,
+                              color: theme.red, fontWeight:700, fontSize:13, cursor:"pointer", fontFamily:"inherit" }}>Delete field</button>
+                          </div>
                         </div>
                       );
                     }
@@ -6392,20 +6397,18 @@ export default function App() {
                           )}
                         </div>
                         <div style={{ display:"flex", flexDirection:"column", alignItems:"flex-end", gap:8 }}>
-                          <span style={{ fontFamily:"'Space Grotesk',monospace", fontSize:14, fontWeight:700, color: theme.onGreen }}>
+                          <span style={{ fontFamily:"'Space Grotesk',monospace", fontSize:14, fontWeight:700, color: theme.onGreen, whiteSpace:"nowrap" }}>
                             {isMetric ? (parseFloat(f.acres||0)*0.404686).toFixed(1) : parseFloat(f.acres||0).toFixed(1)}
+                            <AcresEditedTag field={f} theme={theme} />
                           </span>
-                          {!merging && <div style={{ display:"flex", gap:6 }}>
-                            {!isViewer && (
-                              <button onClick={() => setDriftFieldId(driftFieldId === f.id ? null : f.id)} aria-label={`Drift risks for ${f.name}`} title="Drift risks"
-                                style={{ height:38, borderRadius:9, background: driftFieldId === f.id ? theme.tintAmber : theme.fill, border:"none", cursor:"pointer",
-                                  color: driftFieldId === f.id ? theme.amber : theme.ink2, fontSize:12.5, fontWeight:800, padding:"0 11px", fontFamily:"inherit" }}>Drift</button>
-                            )}
-                            <button onClick={() => { setEditingFieldId(f.id); setEditFieldDraft({...f, traits: f.traits||[]}); }} aria-label={`Edit ${f.name}`}
-                              style={{ width:38, height:38, borderRadius:9, background: theme.fill, border:"none", cursor:"pointer", color: theme.ink2, display:"flex", alignItems:"center", justifyContent:"center" }}>
-                              <svg width="16" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4z" /><path d="M14 6l4 4" /></svg>
-                            </button>
-                          </div>}
+                          {!merging && (isOwner ? (
+                            <button onClick={() => { setEditingFieldId(f.id); setEditFieldDraft({...f, traits: f.traits||[]}); setDriftFieldId(null); }} aria-label={`Edit ${f.name}`}
+                              style={{ height:38, borderRadius:9, background: theme.fill, border:"none", cursor:"pointer", color: theme.ink2, fontSize:12.5, fontWeight:800, padding:"0 13px", fontFamily:"inherit" }}>Edit</button>
+                          ) : !isViewer && (
+                            <button onClick={() => setDriftFieldId(driftFieldId === f.id ? null : f.id)} aria-label={`Drift risks for ${f.name}`}
+                              style={{ height:38, borderRadius:9, background: driftFieldId === f.id ? theme.tintAmber : theme.fill, border:"none", cursor:"pointer",
+                                color: driftFieldId === f.id ? theme.amber : theme.ink2, fontSize:12.5, fontWeight:800, padding:"0 11px", fontFamily:"inherit" }}>Drift</button>
+                          ))}
                         </div>
                       </div>
                       {driftFieldId === f.id && !merging && (
@@ -6433,7 +6436,7 @@ export default function App() {
                         const editTraits = editFieldDraft.traits || [];
                         return (
                           <tr key={f.id} style={{ background: theme.fieldTint }}>
-                            <td style={td} colSpan={6}>
+                            <td style={td} colSpan={7 + (isOwner && fieldMergeMode ? 1 : 0)}>
                               <div style={{ display:"grid", gridTemplateColumns: isMobile ? "1fr 1fr" : "2fr 1fr 1fr auto", gap:6, alignItems:"end", padding:"4px 0" }}>
                                 <div>
                                   <label style={{ ...labelT, fontSize:10 }}>Field Name</label>
@@ -6449,10 +6452,7 @@ export default function App() {
                                     {editCrop && !orgCrops.includes(editCrop) && <option value={editCrop}>{editCrop} (current)</option>}
                                   </select>
                                 </div>
-                                <div>
-                                  <label style={{ ...labelT, fontSize:10 }}>Acres</label>
-                                  <input type="number" value={editFieldDraft.acres||""} onChange={e=>setEditFieldDraft(d=>({...d,acres:e.target.value}))} style={{ ...inp, fontSize:12, padding:"3px 6px", width:70 }} min="0" step="0.1" />
-                                </div>
+                                <AcresInput field={f} draft={editFieldDraft} setDraft={setEditFieldDraft} inp={inp} labelT={labelT} theme={theme} compact />
                                 <div style={{ display:"flex", gap:4, alignItems:"flex-end", paddingBottom:1 }}>
                                   <button onClick={saveFieldEdit} style={{ background: theme.green, color:"#fff", border:"none", borderRadius:4, padding:"4px 10px", cursor:"pointer", fontSize:12, fontWeight:700 }}>Save</button>
                                   <button onClick={() => setEditingFieldId(null)} style={{ background:"none", border:`1px solid ${theme.inputLine}`, borderRadius:4, padding:"4px 8px", cursor:"pointer", fontSize:12 }}>Cancel</button>
@@ -6478,6 +6478,17 @@ export default function App() {
                               {NON_GMO_CROPS.includes(editCrop) && (
                                 <div style={{ marginTop:4, fontSize:11, color: theme.amber }}>⚠ Non-GMO — grass herbicide applications will be flagged.</div>
                               )}
+                              {/* Less-used and risky actions live in the editor, not on every row */}
+                              <div style={{ display:"flex", gap:8, alignItems:"center", marginTop:10, paddingTop:8, borderTop:`1px solid ${theme.divider}` }}>
+                                <button onClick={() => { setEditingFieldId(null); setDriftFieldId(f.id); }}
+                                  style={{ background: theme.tintAmber, color: theme.amber, border:"none", borderRadius:5, padding:"4px 10px", cursor:"pointer", fontSize:12, fontWeight:700, fontFamily:"inherit" }}>Drift risks</button>
+                                <button onClick={() => { setEditingFieldId(null); setCopyBoundaryTargetId(f.id); setBoundarySearch(""); }}
+                                  style={{ background: theme.fill, color: theme.ink2, border:"none", borderRadius:5, padding:"4px 10px", cursor:"pointer", fontSize:12, fontWeight:700, fontFamily:"inherit" }}>
+                                  {f.boundary ? "Change boundary" : "Copy boundary from another field"}</button>
+                                <span style={{ flex:1 }} />
+                                <button onClick={() => { setEditingFieldId(null); deleteField(f.id); }}
+                                  style={{ background:"none", color: theme.red, border:`1px solid ${theme.red}`, borderRadius:5, padding:"4px 10px", cursor:"pointer", fontSize:12, fontWeight:700, fontFamily:"inherit" }}>Delete field</button>
+                              </div>
                             </td>
                           </tr>
                         );
@@ -6505,7 +6516,7 @@ export default function App() {
                             )}
                             <td style={{ ...td, fontWeight:600 }}>{f.name}{f.farm && <div style={{ fontSize:11.5, fontWeight:500, color: theme.mut }}>{f.farm}</div>}</td>
                             <td style={td}>{f.crop ? <span style={{ background: theme.tintGreen,color: theme.onGreen,borderRadius:3,padding:"1px 6px",fontWeight:700,fontSize:11 }}>{f.crop}</span> : <span style={{color: theme.mut}}>—</span>}</td>
-                            <td style={{ ...td, color: theme.onGreen, fontWeight:700 }}>{isMetric ? (parseFloat(f.acres||0)*0.404686).toFixed(1) : parseFloat(f.acres||0).toFixed(1)}</td>
+                            <td style={{ ...td, color: theme.onGreen, fontWeight:700, whiteSpace:"nowrap" }}>{isMetric ? (parseFloat(f.acres||0)*0.404686).toFixed(1) : parseFloat(f.acres||0).toFixed(1)}<AcresEditedTag field={f} theme={theme} /></td>
                             <td style={td}>
                               {fieldTraits.length > 0
                                 ? <div style={{ display:"flex", gap:3, flexWrap:"wrap" }}>{fieldTraits.map(t => <span key={t} style={{ background: theme.tintBlue, color: theme.blue, borderRadius:3, padding:"1px 5px", fontSize:10, fontWeight:700 }}>{t}</span>)}</div>
@@ -6522,17 +6533,14 @@ export default function App() {
                                 : <span style={{ color: theme.mut, fontSize:11 }}>—</span>}
                             </td>
                             <td style={{ ...td, whiteSpace:"nowrap" }}>
-                              {!isViewer && (
-                                <button onClick={() => setDriftFieldId(driftFieldId === f.id ? null : f.id)} title="Drift risks"
-                                  style={{ background: driftFieldId === f.id ? theme.tintAmber : "none", border:"none", borderRadius:5, cursor:"pointer", color: theme.amber, fontSize:11.5, fontWeight:800, marginRight:4, padding:"2px 6px" }}>Drift</button>
+                              {isOwner ? (
+                                <button onClick={() => { setEditingFieldId(f.id); setEditFieldDraft({...f, traits: f.traits||[]}); setCopyBoundaryTargetId(null); setDriftFieldId(null); }}
+                                  aria-label={`Edit ${f.name}`}
+                                  style={{ background: theme.fill, border:"none", borderRadius:5, cursor:"pointer", color: theme.ink2, fontSize:12, fontWeight:700, padding:"3px 11px", fontFamily:"inherit" }}>Edit</button>
+                              ) : !isViewer && (
+                                <button onClick={() => setDriftFieldId(driftFieldId === f.id ? null : f.id)}
+                                  style={{ background: driftFieldId === f.id ? theme.tintAmber : "none", border:"none", borderRadius:5, cursor:"pointer", color: theme.amber, fontSize:11.5, fontWeight:800, padding:"2px 6px", fontFamily:"inherit" }}>Drift</button>
                               )}
-                              <button onClick={() => { setEditingFieldId(f.id); setEditFieldDraft({...f, traits: f.traits||[]}); setCopyBoundaryTargetId(null); }} style={{ background:"none", border:"none", cursor:"pointer", color: theme.onGreen, fontSize:13, marginRight:4 }} title="Edit">✏</button>
-                              <button
-                                onClick={() => { setCopyBoundaryTargetId(isCopying ? null : f.id); setBoundarySearch(""); setEditingFieldId(null); }}
-                                title={f.boundary ? "Reassign boundary" : "Copy boundary from another field"}
-                                style={{ background:"none", border:"none", cursor:"pointer", fontSize:13, marginRight:4, color: isCopying ? theme.amber : theme.mut }}
-                              >⇄</button>
-                              <button onClick={() => deleteField(f.id)} style={{ background:"none", border:"none", cursor:"pointer", color: theme.red, fontSize:16 }}>×</button>
                             </td>
                           </tr>
                           {driftFieldId === f.id && (

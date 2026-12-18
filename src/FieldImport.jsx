@@ -186,7 +186,7 @@ export default function FieldImport({
             if (error) throw error;
           } else if (r.extId && !field.fmid) patch.fmid = r.extId;
           for (const c of changes) {
-            if (c.what === "acres") patch.acres = c.value;
+            if (c.what === "acres") { patch.acres = c.value; patch.acres_edited_at = null; patch.acres_before_edit = null; }
             if (c.what === "crop") { patch.crop = c.value; cropRow(field.id, c.value, c.seq, "planted"); }
             if (c.what === "plannedCrop") cropRow(field.id, c.value, c.seq, "planned");
             if (c.what === "farm") patch.farm = c.value;
@@ -217,7 +217,7 @@ export default function FieldImport({
       if (error) failed.push(`${cropYear.year} crops: ${error.message}`);
     }
     if (cropYear) await onCropRows?.();
-    const { data: refreshed } = await supabase.from("fields").select("*, boundary_geojson").order("name");
+    const { data: refreshed } = await supabase.from("fields").select("*, boundary_geojson, boundary_acres").order("name");
     if (refreshed) setFieldLibrary(refreshed.map(x => ({ ...x, traits: x.traits || [] })));
 
     const newCrops = [...new Set(work.map(x => cropOf(x.r.crop)).filter(Boolean))]
