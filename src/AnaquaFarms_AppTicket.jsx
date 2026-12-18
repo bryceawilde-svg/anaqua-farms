@@ -3406,8 +3406,12 @@ export default function App() {
       const activeIngredient = cell(cols, "activeIngredient");
       const rawId = parseInt(cell(cols, "id"), 10);
       // Match by id, else by exact name. Never by EPA alone — some products share one.
-      const match = (!isNaN(rawId) && chemicals.find(c => c.id === rawId))
-        || chemicals.find(c => c.name?.trim().toLowerCase() === name.toLowerCase())
+      // An id only counts when the name or EPA # agrees too: another system's own
+      // "ID" column (1, 2, 3…) would otherwise overwrite unrelated BoomLog products.
+      const sameName = (c) => c.name?.trim().toLowerCase() === name.toLowerCase();
+      const byId = !isNaN(rawId) && chemicals.find(c => c.id === rawId);
+      const match = (byId && (sameName(byId) || (epa && byId.epa && byId.epa.trim().toLowerCase() === epa.toLowerCase())) ? byId : null)
+        || chemicals.find(sameName)
         || null;
       if (match?.epa && epa && match.epa.trim().toLowerCase() !== epa.toLowerCase()) epaChanged++;
       const recUnit = unit || match?.unit || "oz";

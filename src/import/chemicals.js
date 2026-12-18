@@ -5,7 +5,9 @@ const norm = (s) => String(s ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
 
 const ROLES = {
   id:     { exact: ["id", "boomlogid"], contains: [] },
-  name:   { exact: ["chemicalname", "name", "product", "productname", "chemical", "item", "itemname", "itemdescription", "description", "brand", "brandname", "tradename", "material"], contains: ["productname", "chemicalname", "product", "chemical", "tradename"] },
+  // Most telling first: an invoice with both "Item #" and "Description" names
+  // the product in Description.
+  name:   { exact: ["chemicalname", "productname", "product", "chemical", "tradename", "brandname", "brand", "name", "itemname", "itemdescription", "productdescription", "description", "material", "item"], contains: ["productname", "chemicalname", "product", "chemical", "tradename"] },
   epa:    { exact: ["epa", "epanumber", "epano", "epareg", "eparegno", "eparegnumber", "eparegistration", "eparegistrationnumber", "regnumber", "registrationnumber"], contains: ["epa", "registration"] },
   rei:    { exact: ["rei", "reihours", "reihrs", "restrictedentryinterval", "reentryinterval", "reentry"], contains: ["rei", "reentry", "restrictedentry"] },
   unit:   { exact: ["unit", "units", "rateunit", "applicationunit", "measure"], contains: ["rateunit"] },
@@ -29,12 +31,16 @@ export function detectChemColumns(rows) {
   // The header is the first of the top rows that names a product column.
   for (let h = 0; h < Math.min(rows.length, 6); h++) {
     const hs = rows[h].map(norm);
+    // "Item #", "Product No.", "Product Code", "SKU": a number for the product, not its name.
+    const codeLike = rows[h].map(x => /#|\bno\.?\s*$|number|code|sku|\bid\s*$/i.test(String(x ?? "").trim()));
     const map = {};
     const used = new Set();
     for (const role of ORDER) {
       const def = ROLES[role];
-      let i = hs.findIndex((x, k) => !used.has(k) && def.exact.includes(x));
-      if (i < 0) i = hs.findIndex((x, k) => !used.has(k) && x && def.contains.some(c => x.includes(c))
+      const free = (k) => !used.has(k) && !(role === "name" && codeLike[k]);
+      let i = -1;
+      for (const want of def.exact) { i = hs.findIndex((x, k) => free(k) && x === want); if (i >= 0) break; }
+      if (i < 0) i = hs.findIndex((x, k) => free(k) && x && def.contains.some(c => x.includes(c))
         && !(role === "name" && /id$|number$|code$/.test(x))
         && !(role === "price" && x.includes("unit") && !x.includes("unitprice")));
       if (i >= 0) { map[role] = i; used.add(i); }

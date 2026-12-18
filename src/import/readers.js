@@ -45,9 +45,12 @@ function boundaries(items) {
 
 function tableFromRows(rows, name) {
   const all = rows.map(r => r.map(c => String(c ?? "").trim()));
-  // Some exports put a title or blank lines above the header: take the first row
-  // with at least two filled cells as the header.
-  const hi = all.findIndex(r => r.filter(Boolean).length >= 2);
+  // Some exports put a report title, date or grower line above the header
+  // ("Climate FieldView - Field Report, Exported 12/18/2026"). The header is the
+  // first row about as wide as the widest of the top rows.
+  const filled = (r) => r.filter(Boolean).length;
+  const widest = Math.max(0, ...all.slice(0, 20).map(filled));
+  const hi = all.findIndex(r => filled(r) >= Math.max(2, Math.ceil(widest * 0.6)));
   if (hi < 0 || hi === all.length - 1) throw new Error(`${name} needs a header row and at least one row of data.`);
   const raw = all[hi];
   const seen = {};

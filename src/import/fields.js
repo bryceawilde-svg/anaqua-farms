@@ -36,14 +36,16 @@ export function detectColumns(headers, sample, { boundaries = false } = {}) {
   const map = {};
   const filled = (h) => sample.some(r => clean(r[h]) !== "");
   const numeric = (h) => sample.filter(r => clean(r[h]) !== "").every(r => !isNaN(parseFloat(String(r[h]).replace(/[,$]/g, ""))));
+  // A column of coordinates, not just a field called "40 80 North" among names.
+  const coords = (h) => { const v = sample.filter(r => clean(r[h]) !== ""); return v.length > 0 && v.filter(r => parseCoord(r[h])).length > v.length / 2; };
   const order = ["name", "farm", "client", "id", "crop", "acres", "lat", "lng", "coord"];
   for (const role of order) {
     if (boundaries && ["lat", "lng", "coord"].includes(role)) continue;
     const def = ROLES[role];
     const ok = (h) => !used.has(h) && filled(h)
       && (!["acres", "lat", "lng"].includes(role) || numeric(h))
-      && (!["name", "farm", "client", "crop"].includes(role) || !sample.some(r => parseCoord(r[h])))
-      && (role !== "coord" || sample.some(r => parseCoord(r[h])));
+      && (!["name", "farm", "client", "crop"].includes(role) || !coords(h))
+      && (role !== "coord" || coords(h));
     const exact = headers.find(h => ok(h) && def.exact.includes(norm(h)));
     const contains = exact ? null : headers.find(h => ok(h) && def.contains.some(c => norm(h).includes(c)) && !def.avoid.some(a => norm(h).includes(a)));
     const pick = exact || contains;
@@ -143,17 +145,23 @@ export function combinePieces(records) {
   const groups = new Map();
   for (const r of records) {
     const k = `${norm(r.client)}|${norm(r.farm)}|${norm(r.name)}|${r.extId || ""}`;
-    if (!groups.has(k)) { groups.set(k, { ...r, pieces: 1 }); continue; }
+    if (!groups.has(k)) { groups.set(k, { ...r, pieces: 1, pieceAcres: r.acres != null ? [r.acres] : [] }); continue; }
     const g = groups.get(k);
     g.pieces++;
     if (g.geometry && r.geometry) {
       g.geometry = { type: "MultiPolygon", coordinates: [...polys(g.geometry), ...polys(r.geometry)] };
       g.areaAcres = (g.areaAcres || 0) + (r.areaAcres || 0);
     }
-    if (g.acres != null && r.acres != null && !g.geometry) g.acres += r.acres;
+    if (r.acres != null) g.pieceAcres.push(r.acres);
     g.crop ||= r.crop; g.extId ||= r.extId;
   }
-  return [...groups.values()];
+  return [...groups.values()].map(({ pieceAcres, ...g }) => {
+    // Acres given per piece add up; the same number on every piece is the
+    // field's total, repeated.
+    if (pieceAcres.length > 1)
+      g.acres = pieceAcres.every(a => a === pieceAcres[0]) ? pieceAcres[0] : Math.round(pieceAcres.reduce((t, a) => t + a, 0) * 1e4) / 1e4;
+    return g;
+  });
 }
 const polys = (g) => g.type === "Polygon" ? [g.coordinates] : g.coordinates;
 
