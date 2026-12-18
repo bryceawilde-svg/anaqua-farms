@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import FieldMapPicker from "./FieldMapPicker";
 import {
   STATUS_LABEL, startCropYear, setPlannedCrop, setCropStatus, syncFieldCrops, deleteSecondCrop,
-  loadFieldCrops, residualCarryover, fmtShortDate, cropYearIndex,
+  loadFieldCrops, fmtShortDate, cropYearIndex,
 } from "./cropYearData.js";
 
 // Crop years on the Fields screen: a summary card, "Start new crop year", and the crop
@@ -18,7 +18,7 @@ const todayYMD = () => {
 const isFallow = (c) => /^fallow$/i.test(c || "");
 
 export default function CropYears({
-  theme, isMobile, ui, fields, setFieldLibrary, rows, setRows, idx, tickets, supabase, orgId,
+  theme, isMobile, ui, fields, setFieldLibrary, rows, setRows, idx, supabase, orgId,
   isOwner, orgCrops, traitsFor, showToast,
 }) {
   const { cardT, sectionTitleT, labelT, noteT, softBtnT, badgeT, inp, pillBtn } = ui;
@@ -80,7 +80,7 @@ export default function CropYears({
       )}
 
       {planOpen && idx.started && (
-        <CropPlan {...{ theme, isMobile, ui, fields, idx, tickets, supabase, orgId, isOwner, orgCrops, showToast, refresh }}
+        <CropPlan {...{ theme, isMobile, ui, fields, idx, supabase, orgId, isOwner, orgCrops, showToast, refresh }}
           onClose={() => setPlanOpen(false)} />
       )}
 
@@ -197,7 +197,7 @@ function StartYearDialog({ theme, isMobile, fields, idx, supabase, orgId, showTo
 }
 
 // ── Crop plan ─────────────────────────────────────────────────────────────────
-function CropPlan({ theme, isMobile, ui, fields, idx, tickets, supabase, orgId, isOwner, orgCrops, showToast, refresh, onClose }) {
+function CropPlan({ theme, isMobile, ui, fields, idx, supabase, orgId, isOwner, orgCrops, showToast, refresh, onClose }) {
   const { cardT, sectionTitleT, labelT, noteT, softBtnT, badgeT, inp, sel, pillBtn } = ui;
   const year = idx.currentYear;
   const [view, setView] = useState("list");
@@ -211,7 +211,6 @@ function CropPlan({ theme, isMobile, ui, fields, idx, tickets, supabase, orgId, 
   const [plantedOn, setPlantedOn] = useState(todayYMD());
   const [busy, setBusy] = useState(false);
 
-  const residual = useMemo(() => residualCarryover(tickets, idx), [tickets, idx]);
   const statusOf = (f) => { const r = idx.currentRow(f.id); return !r || !r.crop ? "none" : r.status; };
   const prevCrops = [...new Set(fields.map(f => idx.prevCrop(f.id)).filter(Boolean))].sort();
   const farms = [...new Set(fields.map(f => f.farm).filter(Boolean))].sort();
@@ -335,7 +334,6 @@ function CropPlan({ theme, isMobile, ui, fields, idx, tickets, supabase, orgId, 
             const st = STATUS[statusOf(f)];
             const crops = rowCrops(f);
             const prev = idx.prevCrop(f.id);
-            const res = residual[f.id];
             return (
               <label key={f.id} style={{ display: "flex", gap: 10, alignItems: "flex-start", padding: isMobile ? "11px 12px" : "8px 12px", cursor: "pointer",
                 borderBottom: `1px solid ${theme.line}`, background: selected.has(f.id) ? theme.tintGreen : "transparent" }}>
@@ -356,11 +354,6 @@ function CropPlan({ theme, isMobile, ui, fields, idx, tickets, supabase, orgId, 
                     )) : <span style={badgeT(st.bg, st.fg)}>{st.label}</span>}
                     {idx.fallowNow(f.id) && <span style={{ color: theme.mut }}>· Fallow on tickets</span>}
                   </span>
-                  {res && (
-                    <span style={{ display: "block", marginTop: 3, fontSize: 12, color: theme.amber, fontWeight: 700 }}>
-                      ⚠ {res.map(x => `${x.name} (${fmtShortDate(x.date)})`).join(", ")} sprayed in {idx.prevYear}. Check the label's plant-back interval for {idx.currentRow(f.id)?.crop}.
-                    </span>
-                  )}
                 </span>
               </label>
             );

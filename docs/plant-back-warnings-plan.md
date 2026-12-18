@@ -43,4 +43,4 @@ When a field's crop for the new year may be restricted by a residual herbicide a
 
 ## What exists today
 
-The crop-years commit already has a lighter version of this. `residualCarryover` warns in the crop plan rows and the ticket field picker, only for crops still Planned and only for residuals sprayed last crop year. It has no library note and no action-bar preview. It also doesn't use the new window rules: it ignores this year's pre-plant sprays and planted crops.
+Nothing. An earlier, simpler reminder (crop plan rows and the ticket field picker, Planned crops only, last crop year's residuals) was taken out so it can be built properly from this plan.

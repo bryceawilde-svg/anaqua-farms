@@ -11,7 +11,7 @@ import { DriftEditor, DriftBadge } from "./DriftRisks";
 import { EMPTY_FIELD_FILTERS, makeFieldFilter, countFieldFilters, lastSprayedByField, sprayedDaysAgo, lastProductByField, daysAgo } from "./fieldFilters";
 import FieldImport from "./FieldImport";
 import CropYears from "./CropYears";
-import { cropYearIndex, loadFieldCrops, residualCarryover, fmtShortDate } from "./cropYearData.js";
+import { cropYearIndex, loadFieldCrops } from "./cropYearData.js";
 import { readTableRows } from "./import/readers";
 import { detectChemColumns, CHEM_ROLE_LABELS } from "./import/chemicals";
 import ApplicatorView from "./ApplicatorView";
@@ -3593,9 +3593,6 @@ export default function App() {
   const historyTickets = tickets.filter(t => t.id !== editingId);
   const fieldFilterOn  = countFieldFilters(fieldFilters) > 0;
   const passesFilter   = makeFieldFilter(fieldFilters, { tickets: historyTickets, cropSeasons, prevCrop: cropIdx.prevCrop });
-  // Residual herbicides sprayed last crop year on fields with a crop planned this year:
-  // a reminder to check the label, never a plant-back interval of our own.
-  const residualCarry  = React.useMemo(() => residualCarryover(historyTickets, cropIdx), [historyTickets, cropIdx]);
   const filterMatches  = fieldFilterOn ? fieldLibrary.filter(passesFilter) : fieldLibrary;
   const filterMatchIds = fieldFilterOn ? new Set(filterMatches.map(f => f.id)) : null;
   const lastSprayed    = fieldFilters.notSprayedDays ? lastSprayedByField(historyTickets) : null;
@@ -4746,7 +4743,7 @@ export default function App() {
                             onMouseEnter={e => e.currentTarget.style.background = theme.fill}
                             onMouseLeave={e => e.currentTarget.style.background="transparent"}
                           >
-                            <span>{f.name}{f.crop && <span style={{ color: fieldMatchesSite(f, form.crop) ? theme.onGreen : theme.mut, fontSize:12, fontWeight: fieldMatchesSite(f, form.crop) ? 700 : 400, marginLeft:6 }}>{f.crop}{isOffSeason(f.crop) ? ` · ${SEASON_LABEL[cropSeasons[f.crop]] || "off season"}` : harvestedNow(f) ? " · harvested" : ""}</span>}{(() => { const r = cropIdx.currentRow(f.id); return r?.crop && r.status === "planned" ? <span style={{ color: theme.mut, fontSize:12, marginLeft:6 }}>· {cropIdx.currentYear}: {r.crop} planned</span> : null; })()}{residualCarry[f.id] && <span style={{ color: theme.amber, fontSize:12, fontWeight:700, marginLeft:6 }} title="Check each label's plant-back (rotation) interval before planting">· ⚠ {residualCarry[f.id].map(x => `${x.name} ${fmtShortDate(x.date)}`).join(", ")} in {cropIdx.prevYear}: check plant-back to {cropIdx.currentRow(f.id)?.crop}</span>}{lastSprayed && <span style={{ color: theme.mut, fontSize:12, marginLeft:6 }}>· {sprayedDaysAgo(lastSprayed, f.id) == null ? "never sprayed" : `sprayed ${sprayedDaysAgo(lastSprayed, f.id)}d ago`}</span>}{lastProduct?.[f.id] && <span style={{ color: theme.amber, fontSize:12, fontWeight:700, marginLeft:6 }}>· {lastProduct[f.id].names.join(", ")} {daysAgo(lastProduct[f.id].date)}d ago</span>}</span>
+                            <span>{f.name}{f.crop && <span style={{ color: fieldMatchesSite(f, form.crop) ? theme.onGreen : theme.mut, fontSize:12, fontWeight: fieldMatchesSite(f, form.crop) ? 700 : 400, marginLeft:6 }}>{f.crop}{isOffSeason(f.crop) ? ` · ${SEASON_LABEL[cropSeasons[f.crop]] || "off season"}` : harvestedNow(f) ? " · harvested" : ""}</span>}{(() => { const r = cropIdx.currentRow(f.id); return r?.crop && r.status === "planned" ? <span style={{ color: theme.mut, fontSize:12, marginLeft:6 }}>· {cropIdx.currentYear}: {r.crop} planned</span> : null; })()}{lastSprayed && <span style={{ color: theme.mut, fontSize:12, marginLeft:6 }}>· {sprayedDaysAgo(lastSprayed, f.id) == null ? "never sprayed" : `sprayed ${sprayedDaysAgo(lastSprayed, f.id)}d ago`}</span>}{lastProduct?.[f.id] && <span style={{ color: theme.amber, fontSize:12, fontWeight:700, marginLeft:6 }}>· {lastProduct[f.id].names.join(", ")} {daysAgo(lastProduct[f.id].date)}d ago</span>}</span>
                             <span style={{ color: theme.onGreen, fontWeight:700, fontSize:12, fontFamily:"'Space Grotesk',monospace" }}>{fmtAcresShort(f.acres, isMetric)}</span>
                           </div>
                         ))}
@@ -6103,7 +6100,7 @@ export default function App() {
               <CropYears theme={theme} isMobile={isMobile}
                 ui={{ cardT, sectionTitleT, labelT, noteT, softBtnT, badgeT, inp, sel, pillBtn }}
                 fields={fieldLibrary} setFieldLibrary={setFieldLibrary} rows={fieldCrops} setRows={setFieldCrops} idx={cropIdx}
-                tickets={historyTickets} supabase={supabase} orgId={currentOrg?.id} isOwner={isOwner} orgCrops={orgCrops}
+                supabase={supabase} orgId={currentOrg?.id} isOwner={isOwner} orgCrops={orgCrops}
                 traitsFor={traitsFor} showToast={showToast} />
             )}
 

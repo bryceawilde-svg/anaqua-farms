@@ -6,8 +6,6 @@
 // last year's crop was marked harvested when the year was started.
 // Saved tickets keep the crop they were sprayed under: nothing here touches tickets.
 
-import { isResidual } from "./residualHerbicides.js";
-
 export const STATUS_LABEL = { planned: "Planned", planted: "Planted", harvested: "Harvested" };
 
 const byYearSeq = (a, b) => a.crop_year - b.crop_year || a.seq - b.seq;
@@ -156,35 +154,6 @@ export async function loadFieldCrops(supabase, orgId) {
   if (orgId) q = q.eq("org_id", orgId);
   const { data, error } = await q;
   return error ? { rows: [], error } : { rows: data || [], error: null };
-}
-
-// ── Residual carry-over ───────────────────────────────────────────────────────
-// Residual herbicides (residualHerbicides.js) sprayed on a field in the previous crop
-// year, for fields with a crop Planned this year. Only a reminder to check the label:
-// BoomLog has no plant-back intervals and doesn't guess them.
-export function residualCarryover(tickets, idx) {
-  if (!idx.started || !idx.hasPrevYear) return {};
-  const from = `${idx.prevYear}-01-01`, to = `${idx.prevYear}-12-31`;
-  const out = {};
-  for (const t of tickets || []) {
-    const record = !t.team_view || t.queue_status === "completed";
-    const residuals = (t.chemicals || []).filter(c => c.name && isResidual(c));
-    if (!residuals.length) continue;
-    for (const sf of t.selectedFields || []) {
-      const fs = (t.fieldSchedule || []).find(x => x.id === sf.id);
-      const date = fs?.actualTimeEnd ? (fs.actualDateEnd || t.date) : record ? t.date : null;
-      if (!date || date < from || date > to) continue;
-      const row = idx.currentRow(sf.id);
-      if (!row || !row.crop || row.status !== "planned") continue;
-      const list = out[sf.id] ||= [];
-      for (const c of residuals) {
-        const hit = list.find(x => x.name === c.name);
-        if (!hit) list.push({ name: c.name, date });
-        else if (date > hit.date) hit.date = date;
-      }
-    }
-  }
-  return out;
 }
 
 export const fmtShortDate = (ymd) => {
