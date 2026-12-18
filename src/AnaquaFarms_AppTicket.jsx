@@ -2401,7 +2401,36 @@ export default function App() {
     setReiWorking(false);
     if (error) { showToast("Could not create posting link: " + error.message); return; }
     setReiLinks(ls => [data, ...ls]);
-    showToast("Posting link created. Print the poster for the field gate.", "success");
+    showToast("Posting created. Print the poster for the field gate.", "success");
+  };
+
+  // One posting per farm: the window lives on that link and changes in place, so
+  // the printed QR keeps working.
+  const setReiLinkDays = async (id, days) => {
+    const { error } = await supabase.from("rei_links").update({ window_days: days }).eq("id", id);
+    if (error) { showToast("Could not change the window: " + error.message); return; }
+    setReiLinks(ls => ls.map(l => l.id === id ? { ...l, window_days: days } : l));
+    showToast(`Posting now shows the last ${days} days.`, "success");
+  };
+
+  // New link first, then retire the old one, so the farm is never left with none.
+  const replaceReiLink = async (old) => {
+    if (!window.confirm(
+      "Replace the posting link?\n\nThe QR code on every poster you have printed will stop working. " +
+      "You will need to print and hang the new poster."
+    )) return;
+    if (!currentOrg?.id || !session?.user?.id) return;
+    setReiWorking(true);
+    const { data, error } = await supabase.from("rei_links").insert({
+      org_id: currentOrg.id, token: newReiToken(), window_days: old.window_days, created_by: session.user.id,
+    }).select("id, token, label, window_days, created_at, expires_at, revoked_at").single();
+    if (error) { setReiWorking(false); showToast("Could not replace the link: " + error.message); return; }
+    const revokedAt = new Date().toISOString();
+    const { error: revErr } = await supabase.from("rei_links").update({ revoked_at: revokedAt }).eq("id", old.id);
+    setReiWorking(false);
+    setReiLinks(ls => [data, ...ls.map(l => l.id === old.id && !revErr ? { ...l, revoked_at: revokedAt } : l)]);
+    if (revErr) showToast("New link made, but the old one is still active: " + revErr.message);
+    else showToast("Link replaced. Print the new poster for the field gate.", "success");
   };
 
   const revokeReiLink = async (id) => {
@@ -7843,9 +7872,9 @@ export default function App() {
               <div style={acctCardT}>
                 <div style={{ ...sectionTitleT, marginBottom:6 }}>Field re-entry posting</div>
                 <div style={{ ...noteT, marginBottom:12 }}>
-                  A QR code for the field gate. Anyone who scans it sees which fields are still
-                  restricted and when each becomes safe — recalculated live, no login. The link
-                  reaches that posting and nothing else in BoomLog.
+                  One QR code for the field gate. Anyone who scans it sees every recent
+                  application, line by line, red until it is safe to enter — recalculated live,
+                  no login. The link reaches that posting and nothing else in BoomLog.
                 </div>
 
                 {/* Emergency and regulator contacts — required on the display next to
@@ -7930,53 +7959,100 @@ export default function App() {
                   </div>
                 </div>
 
-                <div style={{ display:"flex", gap:6, alignItems:"flex-end", flexWrap:"wrap", marginBottom:4 }}>
-                  <div style={{ flex:"1 1 130px", minWidth:0 }}>
-                    <label style={{ ...labelT, marginBottom:5 }}>Show the last</label>
-                    <select value={reiWindowDays} onChange={e => setReiWindowDays(Number(e.target.value))}
+                {(() => {
+                  // One posting per farm. The newest active link is the farm's; older
+                  // active ones are listed under it so a poster still hanging from one
+                  // is not silently killed.
+                  const active = reiLinks.filter(l => !l.revoked_at);
+                  const link   = active[0];
+                  const extras = active.slice(1);
+                  const daysSelect = (value, onChange, disabled) => (
+                    <select value={value} onChange={e => onChange(Number(e.target.value))} disabled={disabled}
                       style={{ ...inp, fontSize: isMobile ? 16 : 13, padding:"8px 10px" }}>
-                      {[7, 14, 30, 60, 90].map(d => <option key={d} value={d}>{d} days</option>)}
+                      {[...new Set([7, 14, 30, 60, 90, value])].sort((x, y) => x - y)
+                        .map(d => <option key={d} value={d}>{d} days</option>)}
                     </select>
-                  </div>
-                  <button onClick={createReiLink} disabled={reiWorking || !currentOrg?.timezone}
-                    style={addBtnT(!reiWorking && !!currentOrg?.timezone)}>
-                    {reiWorking ? "…" : "Create posting link"}
-                  </button>
-                </div>
+                  );
 
-                {reiLinks.filter(l => !l.revoked_at).map(l => {
-                  const url = reiPostingUrl(l.token);
-                  return (
-                    <div key={l.id} style={{ border:`1.5px solid ${theme.inputLine}`, borderRadius:11, padding:"12px 13px", marginTop:10 }}>
-                      <div style={{ display:"flex", gap:13, alignItems:"center", flexWrap:"wrap" }}>
-                        <div id={`rei-qr-${l.id}`} style={{ lineHeight:0, background:"#fff", padding:7, borderRadius:8, border:`1px solid ${theme.line}`, flexShrink:0 }}>
-                          <QRCodeSVG value={url} size={96} level="M" marginSize={2} />
-                        </div>
-                        <div style={{ flex:"1 1 180px", minWidth:0 }}>
-                          <div style={{ fontSize:11.5, fontWeight:800, color: theme.mut, textTransform:"uppercase", letterSpacing:0.5 }}>
-                            Last {l.window_days} days
-                          </div>
-                          <div style={{ fontSize:12, color: theme.ink2, wordBreak:"break-all", fontFamily:"ui-monospace, Consolas, monospace", marginTop:3 }}>
-                            {url}
-                          </div>
-                        </div>
+                  if (!link) return (
+                    <div style={{ display:"flex", gap:6, alignItems:"flex-end", flexWrap:"wrap", marginBottom:4 }}>
+                      <div style={{ flex:"1 1 130px", minWidth:0 }}>
+                        <label style={{ ...labelT, marginBottom:5 }}>Show the last</label>
+                        {daysSelect(reiWindowDays, setReiWindowDays, false)}
                       </div>
-                      <div style={{ display:"flex", gap:6, flexWrap:"wrap", marginTop:10 }}>
-                        <button onClick={() => {
-                          const svg = document.getElementById(`rei-qr-${l.id}`)?.innerHTML || "";
-                          printReiPoster(currentOrg?.name, url, svg);
-                        }} style={addBtnT(true)}>Print poster</button>
-                        <button onClick={() => {
-                          navigator.clipboard?.writeText(url)
-                            .then(() => showToast("Link copied.", "success"))
-                            .catch(() => showToast("Could not copy — select the link above."));
-                        }} style={softBtnT}>Copy link</button>
-                        <button onClick={() => window.open(url, "_blank")} style={softBtnT}>Preview</button>
-                        <button onClick={() => revokeReiLink(l.id)} style={{ ...softBtnT, color: theme.red }}>Revoke</button>
-                      </div>
+                      <button onClick={createReiLink} disabled={reiWorking || !currentOrg?.timezone}
+                        style={addBtnT(!reiWorking && !!currentOrg?.timezone)}>
+                        {reiWorking ? "…" : "Create posting"}
+                      </button>
                     </div>
                   );
-                })}
+
+                  const url = reiPostingUrl(link.token);
+                  return (
+                    <>
+                      <div style={{ border:`1.5px solid ${theme.inputLine}`, borderRadius:11, padding:"12px 13px" }}>
+                        <div style={{ display:"flex", gap:13, alignItems:"center", flexWrap:"wrap" }}>
+                          <div id={`rei-qr-${link.id}`} style={{ lineHeight:0, background:"#fff", padding:7, borderRadius:8, border:`1px solid ${theme.line}`, flexShrink:0 }}>
+                            <QRCodeSVG value={url} size={96} level="M" marginSize={2} />
+                          </div>
+                          <div style={{ flex:"1 1 180px", minWidth:0 }}>
+                            <div style={{ fontSize:11.5, fontWeight:800, color: theme.mut, textTransform:"uppercase", letterSpacing:0.5 }}>
+                              Your farm's posting
+                            </div>
+                            <div style={{ fontSize:12, color: theme.ink2, wordBreak:"break-all", fontFamily:"ui-monospace, Consolas, monospace", marginTop:3 }}>
+                              {url}
+                            </div>
+                            <div style={{ ...noteT, marginTop:5 }}>
+                              This code never changes. The page it opens updates itself every time it is scanned.
+                            </div>
+                          </div>
+                        </div>
+                        <div style={{ marginTop:10, maxWidth:200 }}>
+                          <label style={{ ...labelT, marginBottom:5 }}>Show the last</label>
+                          {daysSelect(link.window_days, d => setReiLinkDays(link.id, d), reiWorking)}
+                        </div>
+                        <div style={{ display:"flex", gap:6, flexWrap:"wrap", marginTop:10 }}>
+                          <button onClick={() => {
+                            const svg = document.getElementById(`rei-qr-${link.id}`)?.innerHTML || "";
+                            printReiPoster(currentOrg?.name, url, svg);
+                          }} style={addBtnT(true)}>Print poster</button>
+                          <button onClick={() => {
+                            navigator.clipboard?.writeText(url)
+                              .then(() => showToast("Link copied.", "success"))
+                              .catch(() => showToast("Could not copy — select the link above."));
+                          }} style={softBtnT}>Copy link</button>
+                          <button onClick={() => window.open(url, "_blank")} style={softBtnT}>Open posting</button>
+                          <button onClick={() => replaceReiLink(link)} disabled={reiWorking}
+                            style={{ ...softBtnT, color: theme.red }}>{reiWorking ? "…" : "Replace link"}</button>
+                        </div>
+                        <div style={{ ...noteT, color: theme.mut, marginTop:8 }}>
+                          Replace only if the link got out somewhere it shouldn't. Every printed poster stops working.
+                        </div>
+                      </div>
+
+                      {extras.length > 0 && (
+                        <div style={{ background: theme.tintAmber, border:`1.5px solid ${theme.amber}`, borderRadius:10, padding:"10px 12px", marginTop:10 }}>
+                          <div style={{ fontSize:12.5, fontWeight:800, color: theme.amber, marginBottom:4 }}>
+                            {extras.length} older posting link{extras.length > 1 ? "s" : ""} still active
+                          </div>
+                          <div style={{ ...noteT, marginBottom:8 }}>
+                            Each shows the same page as the one above. Revoke any that isn't on a printed
+                            poster. If one is, take that poster down first, or the QR on it stops working.
+                          </div>
+                          {extras.map(l => (
+                            <div key={l.id} style={{ display:"flex", alignItems:"center", gap:8, marginTop:6 }}>
+                              <div style={{ flex:1, minWidth:0, fontSize:12, color: theme.ink2, wordBreak:"break-all", fontFamily:"ui-monospace, Consolas, monospace" }}>
+                                {reiPostingUrl(l.token)}
+                                <span style={{ fontFamily:"inherit", color: theme.mut }}> · made {new Date(l.created_at).toLocaleDateString()}</span>
+                              </div>
+                              <button onClick={() => revokeReiLink(l.id)} style={{ ...softBtnT, color: theme.red, flexShrink:0 }}>Revoke</button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </>
+                  );
+                })()}
 
                 {reiLinks.some(l => l.revoked_at) && (
                   <div style={{ ...noteT, color: theme.mut, marginTop:10 }}>
