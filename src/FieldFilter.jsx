@@ -3,12 +3,14 @@ import { EMPTY_FIELD_FILTERS, SEASONS, WINDOWS, PLANNED, NOT_SPRAYED, countField
 
 // One Filter button for the ticket field picker; the panel it opens holds every filter.
 
-export default function FieldFilter({ value, onChange, fields, tickets, matchCount, onShow, theme, isMobile }) {
+// prevCrop / prevYear: crop years, so last year's Cotton can be picked for stalk or volunteer sprays.
+export default function FieldFilter({ value, onChange, fields, tickets, matchCount, onShow, theme, isMobile, prevCrop, prevYear }) {
   const [open, setOpen] = useState(false);
   const active = countFieldFilters(value);
 
   const crops = [...new Set(fields.map(f => f.crop).filter(Boolean))].sort();
   const farms = [...new Set(fields.map(f => f.farm).filter(Boolean))].sort();
+  const prevCrops = prevCrop ? [...new Set(fields.map(f => prevCrop(f.id)).filter(Boolean))].sort() : [];
   // Products from ticket history, most used first
   // Residual (pre-emerge) herbicides first, then most used
   const useCount = {};
@@ -79,6 +81,7 @@ export default function FieldFilter({ value, onChange, fields, tickets, matchCou
         <div style={{ marginTop: 8, border: `1px solid ${theme.line}`, borderRadius: 12, padding: "12px 12px 10px", background: theme.fill }}>
           {farms.length > 1 && group("Farm", farms.map(c => chip((value.farms || []).includes(c), c, () => toggle("farms", c), `farm-${c}`)))}
           {crops.length > 0 && group("Crop (field library)", crops.map(c => chip(value.crops.includes(c), c, () => toggle("crops", c))))}
+          {prevCrops.length > 0 && group(`Previous crop (${prevYear})`, prevCrops.map(c => chip((value.prevCrops || []).includes(c), c, () => toggle("prevCrops", c), `prev-${c}`)))}
           {group("Season", SEASONS.map(s => chip(value.seasons.includes(s.key), s.label, () => toggle("seasons", s.key), s.key)))}
           {group("Not sprayed in the last", <>
             {NOT_SPRAYED.map(d => chip(String(value.notSprayedDays) === String(d), d % 7 === 0 && d < 30 ? `${d / 7} week${d > 7 ? "s" : ""}` : `${d} days`,

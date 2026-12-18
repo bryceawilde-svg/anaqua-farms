@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
+import { boundaryGroups, outlineTooltip } from "./utils/sharedBoundary";
 
 const STATUS_STYLE = {
   auto:      { fill: "#2196F3", stroke: "#0D47A1" },
@@ -49,14 +50,15 @@ export default function BoundaryAssignMap({ features, matches, fieldLibrary, onA
     if (!map) return;
     Object.values(flLayersRef.current).forEach(l => l.remove());
     flLayersRef.current = {};
-    fieldLibrary.filter(f => f.boundary_geojson).forEach(field => {
-      let gj; try { gj = JSON.parse(field.boundary_geojson); } catch { return; }
+    // One outline per boundary; fields sharing one are named together.
+    boundaryGroups(fieldLibrary).forEach(({ key, fields: group }) => {
+      let gj; try { gj = JSON.parse(key); } catch { return; }
       const layer = L.geoJSON(gj, {
-        style: { color: "#4aaa1a", weight: 1, fillColor: "#4aaa1a", fillOpacity: 0.10, opacity: 0.6 }
+        style: { color: "#4aaa1a", weight: 1, fillColor: "#4aaa1a", fillOpacity: 0.10, opacity: 0.6, dashArray: group.length > 1 ? "6 4" : null }
       });
-      layer.bindTooltip(field.name, { permanent: false, sticky: true, opacity: 0.88, className: "fm-fl-tip" });
+      layer.bindTooltip(outlineTooltip(group, { acres: false }), { permanent: false, sticky: true, opacity: 0.88, className: "fm-fl-tip" });
       layer.addTo(map);
-      flLayersRef.current[field.id] = layer;
+      flLayersRef.current[key] = layer;
     });
   }, [fieldLibrary]); // eslint-disable-line
 
