@@ -121,8 +121,8 @@ export default function Landing({ theme, isMobile, onStart }) {
           <div style={{ flex: "1 1 0" }}>
             <h2 style={h2}>A mix sheet for whoever's at the tank</h2>
             <p style={{ fontSize: isMobile ? 15.5 : 17, color: theme.ink2, lineHeight: 1.6, marginTop: 12 }}>
-              Mixing by hand? Print the ticket. The products are listed in the order they go in the tank, starting with water
-              and agitation, with the amount of each one for a full tank.
+              Mixing by hand? Print the ticket. The products are listed in WALES mixing order, starting with water and
+              agitation, with the amount of each one for a full tank and a note on how it goes in.
             </p>
             <p style={{ fontSize: isMobile ? 15.5 : 17, color: theme.ink2, lineHeight: 1.6, marginTop: 10 }}>
               The last partial load gets its own amounts and water fill, and dry products come out in pounds and ounces.
@@ -130,8 +130,8 @@ export default function Landing({ theme, isMobile, onStart }) {
             </p>
           </div>
           <figure style={{ flex: "1.25 1 0", margin: 0 }}>
-            <img src="/shots/print.webp" width="900" height="711" loading="lazy"
-              alt="A printed BoomLog ticket: water first, then AMS, Bicep II Magnum and Status in order, with the amount of each per 1200-gallon tank, the field list, total product needed and the last load."
+            <img src="/shots/print.webp" width="900" height="821" loading="lazy"
+              alt="A printed BoomLog ticket: water first, then AMS, Status, Bicep II Magnum and a nonionic surfactant in WALES order, with the amount of each per 1200-gallon tank, the field list, total product needed and the last load."
               style={{ width: "100%", height: "auto", display: "block", borderRadius: 10, background: "#fff",
                 border: `1px solid ${theme.line}`, boxShadow: "0 18px 40px -22px rgba(20,40,26,0.45)" }} />
           </figure>

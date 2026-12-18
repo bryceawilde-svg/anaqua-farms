@@ -88,7 +88,6 @@ function rGrid(mobileCols, desktopCols, isMobile) {
   return `repeat(${cols}, 1fr)`;
 }
 
-const WALES_ORDER  = ["W","A","L","E","S","WDG","WP","D"];
 
 // ── GMO Trait × Herbicide Tolerance Reference ────────────────────────────────
 // Keys must match the trait logic in the AI crop-safety prompt.
@@ -238,6 +237,35 @@ const DRY_FORM_TYPES = ["WDG","WP","D","WG"];
 // printed mixing sequence and sort to the end of the tank.
 const FORM_TYPE_ALIASES = { SC:"L", CS:"L", EC:"E" };
 const walesKey = (formType) => FORM_TYPE_ALIASES[formType] || formType;
+
+// WALES tank-mix order, once the tank is half full of water and agitating:
+//   water conditioners / compatibility agents (AMS…) first,
+//   W  wettable powders, dry flowables, WDG — pre-mixed in water,
+//   A  agitate until they're dispersed,
+//   L  liquid flowables, SC, CS,
+//   E  emulsifiable concentrates,
+//   S  solutions, then surfactants and oils last.
+// The library has one "A" (adjuvant) type, so the product name decides whether an
+// adjuvant is a conditioner that goes in first or a surfactant/oil that goes in last.
+const CONDITIONER_RE = /\b(ams|ammonium sulfate|water condition|conditioner|compatib|buffer|defoam|antifoam|anti-foam)/i;
+const MIX_STEP_NOTES = [
+  "Water conditioner — add first",
+  "Dry — pre-mix in water, add, then agitate until dispersed",
+  "Liquid flowable",
+  "Emulsifiable concentrate",
+  "Solution",
+  "Surfactant / oil — add last",
+  "",
+];
+function mixStep(chem) {
+  const k = walesKey(chem?.formType);
+  if (k === "A") return CONDITIONER_RE.test(chem?.name || "") ? 0 : 5;
+  if (DRY_FORM_TYPES.includes(k)) return 1;
+  if (k === "L") return 2;
+  if (k === "E") return 3;
+  if (k === "S") return 4;
+  return 6;   // formulation not set: list it last
+}
 
 // True when a chemical's container size is measured in lb (not gal).
 function chemContainerIsLb(chem) {
@@ -452,8 +480,6 @@ function printTicket(form, chemicals, totalAcres, fieldSchedule, orgName, isMetr
       : (calc.partialPerTankRaw > 0 ? calc.partialPerTankRaw : (lessThanOneTank ? calc.totalPerTankRaw : 0));
     const fullFmt = fmtFull(calc.totalPerTankRaw);
     const partFmt = fmtFull(partRaw);
-    const fullLbOz = isDryOzUnit ? fmtDryOzAsLbOz(calc.totalPerTankRaw) : null;
-    const partLbOz = isDryOzUnit ? fmtDryOzAsLbOz(partRaw) : null;
     const useLibContainer = !!chem.containerSize;
     const jug2_5gal = !!(r.jug2_5gal && isOzUnit && !useLibContainer);
     const fullJugs = useLibContainer
@@ -462,8 +488,8 @@ function printTicket(form, chemicals, totalAcres, fieldSchedule, orgName, isMetr
     const partJugs = useLibContainer
       ? (partRaw > 0 ? fmtContainerCount(partRaw, chem) : null)
       : (jug2_5gal && partRaw > 0 ? fmtJugCount(partRaw) : null);
-    return { chem, effRate, fullFmt, partFmt, fullLbOz, partLbOz, calc, roundQtr, isOzUnit, isDryOzUnit, jug2_5gal, fullJugs, partJugs };
-  }).filter(Boolean);
+    return { chem, effRate, fullFmt, partFmt, calc, roundQtr, isOzUnit, isDryOzUnit, jug2_5gal, fullJugs, partJugs };
+  }).filter(Boolean).sort((a, b) => mixStep(a.chem) - mixStep(b.chem));
 
   // Field list rows — no times
   const fieldRows = (form.selectedFields || []).map((f, i) => {
@@ -486,14 +512,8 @@ function printTicket(form, chemicals, totalAcres, fieldSchedule, orgName, isMetr
     ? (!hasPartial ? String(parseFloat(form.tankSize || 0)) : (parseFloat(totalAcres) * calcGpa(form)).toFixed(2))
     : null;
 
-  // Chem rows for when total acres < one full tank — use partial calc (= total acres × rate)
-  // Sort chems in WALES order for mixing sequence
-  const walesOrder2 = ["A","L","E","S","WDG","WP","D"];
+  // resolvedChems is already in WALES order (see mixStep).
   const circleColors2 = { A:"#4a7a20",L:"#2a5c0f",E:"#6a3a00",S:"#1a4a6a",WDG:"#5a3a7a",WP:"#7a3a00",D:"#4a4a00" };
-  const sortByWales2 = (arr) => [...arr].sort((a,b) => {
-    const ai = walesOrder2.indexOf(walesKey(a.chem.formType)); const bi = walesOrder2.indexOf(walesKey(b.chem.formType));
-    return (ai===-1?99:ai) - (bi===-1?99:bi);
-  });
   const colHdr = (isPartial) => `<tr>
     <th style="width:36px;text-align:center;padding:5px 4px;font-size:9px;color:#2a5c0f;background:#e6f5d0;text-transform:uppercase;">Step</th>
     <th style="padding:5px 8px;font-size:9px;color:#2a5c0f;background:#e6f5d0;text-transform:uppercase;">Product</th>
@@ -505,8 +525,7 @@ function printTicket(form, chemicals, totalAcres, fieldSchedule, orgName, isMetr
       Fill to ${target} gal
     </td>
   </tr>`;
-  const buildRows = (chems, amtFn, lbOzFn, jugFn) => {
-    const sorted = sortByWales2(chems);
+  const buildRows = (chems, amtFn, jugFn) => {
     const water = `<tr style="background:#eef6ff">
       <td style="text-align:center;padding:7px 4px"><div style="background:#1a3a6a;color:#fff;font-size:11px;font-weight:900;border-radius:50%;width:24px;height:24px;display:inline-flex;align-items:center;justify-content:center;">1</div></td>
       <td colspan="3" style="padding:7px 10px;font-weight:700;font-size:12px;color:#1a3a6a">
@@ -514,19 +533,18 @@ function printTicket(form, chemicals, totalAcres, fieldSchedule, orgName, isMetr
       </td>
     </tr>`;
     const rowTints = { A:"#f3faf0",L:"#f3faf0",E:"#fdf5f0",S:"#f0f5fa",WDG:"#f5f0fa",WP:"#faf0f0",D:"#f5f5f0" };
-    return water + sorted.map(({ chem, effRate, roundQtr, isOzUnit, isDryOzUnit, ...rest }, i) => {
+    return water + chems.map(({ chem, effRate, roundQtr, isOzUnit, isDryOzUnit, ...rest }, i) => {
       const cc = circleColors2[walesKey(chem.formType)] || "#555";
       const rowBg = rowTints[walesKey(chem.formType)] || "#fff";
       const rateLabel = parseFloat(effRate||0).toFixed(2) + " " + chem.unit + "/ac"
         + (roundQtr && isOzUnit ? " ↑¼gal" : "");
-      const lbOzLine = lbOzFn ? lbOzFn({ chem, effRate, roundQtr, isOzUnit, isDryOzUnit, ...rest }) : null;
+      const stepNote = MIX_STEP_NOTES[mixStep(chem)];
       const jugLine  = jugFn  ? jugFn({ chem, effRate, roundQtr, isOzUnit, isDryOzUnit, ...rest }) : null;
       return `<tr style="background:${rowBg}">
         <td style="text-align:center;padding:8px 4px;border-bottom:1px solid #dde;border-left:3px solid ${cc}"><div style="background:${cc};color:#fff;font-size:11px;font-weight:900;border-radius:50%;width:24px;height:24px;display:inline-flex;align-items:center;justify-content:center;">${i+2}</div></td>
-        <td style="padding:8px 10px;font-weight:700;font-size:12px;border-bottom:1px solid #dde">${chem.name}<div style="font-size:9px;font-weight:400;color:#aaa;margin-top:1px">${rateLabel}</div></td>
+        <td style="padding:8px 10px;font-weight:700;font-size:12px;border-bottom:1px solid #dde">${chem.name}<div style="font-size:9px;font-weight:400;color:#aaa;margin-top:1px">${rateLabel}${stepNote ? ` &middot; <span style="color:#666">${stepNote}</span>` : ""}</div></td>
         <td style="padding:8px 10px;text-align:right;font-size:20px;font-weight:900;border-bottom:1px solid #dde">
           ${amtFn({ chem, effRate, roundQtr, isOzUnit, isDryOzUnit, ...rest })}
-          ${lbOzLine ? `<div style="font-size:10px;font-weight:400;color:#888;margin-top:1px">${lbOzLine}</div>` : ""}
           ${jugLine  ? `<div style="font-size:10px;font-weight:700;color:#7a3a9a;margin-top:1px">${jugLine}</div>` : ""}
         </td>
       </tr>`;
@@ -536,28 +554,24 @@ function printTicket(form, chemicals, totalAcres, fieldSchedule, orgName, isMetr
   const thisLoadChemRows = buildRows(
     resolvedChems,
     ({partFmt,fullFmt}) => `<span style="color:#c05000">${partFmt||fullFmt}</span>`,
-    ({isDryOzUnit,partLbOz,fullLbOz}) => isDryOzUnit ? (partLbOz||fullLbOz) : null,
     ({partJugs,fullJugs}) => partJugs || fullJugs || null
   ) + fillRow2(thisLoadTankGal||"—");
   const fullChemRows = buildRows(
     resolvedChems,
     ({fullFmt}) => `<span style="color:#2a5c0f">${fullFmt}</span>`,
-    ({isDryOzUnit,fullLbOz}) => isDryOzUnit ? fullLbOz : null,
     ({fullJugs}) => fullJugs || null
   ) + fillRow2(form.tankSize||"—");
 
   const partialTankGal  = hasPartial ? (parseFloat(partialAcres) * calcGpa(form)).toFixed(2) : "0";
   const partialChemCompact = hasPartial
-    ? resolvedChems.map(({ chem, effRate, calc, roundQtr, isOzUnit, isDryOzUnit, jug2_5gal, partJugs }, pi) => {
+    ? resolvedChems.map(({ chem, calc, roundQtr, isOzUnit, jug2_5gal, partJugs }, pi) => {
         const amt = roundQtr && isOzUnit
           ? (fmtOzAsDecimalGal(calc.partialPerTankRaw) || "—")
           : fmtTankAmount(calc.partialPerTankRaw, chem.unit);
-        const lbOzSub = isDryOzUnit ? fmtDryOzAsLbOz(calc.partialPerTankRaw) : null;
         return `<tr${pi%2===1?' style="background:#fff8f4;"':''}>
           <td style="padding:3px 6px;font-size:9px;color:#111;border-bottom:1px solid #f0c090">${chem.name}</td>
           <td style="padding:3px 6px;font-size:9px;color:#111;text-align:right;border-bottom:1px solid #f0c090;white-space:nowrap">
             ${amt}
-            ${lbOzSub ? `<div style="font-size:7.5px;color:#888">${lbOzSub}</div>` : ""}
             ${jug2_5gal && partJugs ? `<div style="font-size:7.5px;font-weight:700;color:#7a3a9a">${partJugs}</div>` : ""}
           </td>
         </tr>`;
@@ -606,66 +620,18 @@ function printTicket(form, chemicals, totalAcres, fieldSchedule, orgName, isMetr
     </table>
   </div>`;
 
-  // WALES Mixing Order
-  const walesSteps = [
-    { key:"A",   color:"#4a7a20", label:"ADJUVANTS / SURFACTANTS",         detail:"Add adjuvants, surfactants, or compatibility agents" },
-    { key:"L",   color:"#2a5c0f", label:"LIQUID FLOWABLES / SC / CS",      detail:"Add liquid flowables, suspension concentrates" },
-    { key:"E",   color:"#6a3a00", label:"EMULSIFIABLE CONCENTRATES (EC)",  detail:"Add EC formulations with continuous agitation" },
-    { key:"S",   color:"#1a4a6a", label:"SOLUBLE LIQUIDS (SL)",            detail:"Add soluble liquids and soluble concentrates" },
-    { key:"WDG", color:"#5a3a7a", label:"WATER DISPERSIBLE GRANULES / DF", detail:"Pre-mix WDGs/DFs in small water first, then add" },
-    { key:"WP",  color:"#7a3a00", label:"WETTABLE POWDERS",                detail:"Pre-slurry wettable powders before adding" },
-    { key:"D",   color:"#4a4a00", label:"DRY FLOWABLES",                   detail:"Add dry flowables last" },
-  ];
-  const usedTypes = [...new Set(resolvedChems.map(r => walesKey(r.chem.formType)).filter(Boolean))];
-  const walesRows = walesSteps
-    .filter(s => usedTypes.includes(s.key))
-    .map((s, i) => {
-      const chems = resolvedChems.filter(r => walesKey(r.chem.formType) === s.key);
-      const names = chems.map(r => {
-        const fmtAmt = r.roundQtr && r.isOzUnit
-          ? (fmtOzAsDecimalGal(r.calc.totalPerTankRaw) || "—")
-          : fmtTankAmount(r.calc.totalPerTankRaw, r.chem.unit);
-        const lbOzSub = r.isDryOzUnit ? fmtDryOzAsLbOz(r.calc.totalPerTankRaw) : null;
-        const jugSub  = r.fullJugs || (r.jug2_5gal ? fmtJugCount(r.calc.totalPerTankRaw) : null);
-        return `${r.chem.name} — ${fmtAmt}${lbOzSub ? ` <span style="font-size:9px;color:#888">(${lbOzSub})</span>` : ""}${jugSub ? ` <span style="font-size:9px;font-weight:700;color:#7a3a9a">(${jugSub})</span>` : ""}`;
-      }).join("<br/>");
-      return `<tr>
-        <td style="padding:7px 8px;text-align:center;border-bottom:1px solid #dde;vertical-align:middle;"><div style="background:${s.color};color:#fff;font-size:12px;font-weight:900;border-radius:50%;width:26px;height:26px;display:inline-flex;align-items:center;justify-content:center;">${i+2}</div></td>
-        <td style="padding:7px 8px;border-bottom:1px solid #dde;font-size:12px;font-weight:700;" colspan="2">${names}</td>
-      </tr>`;
-    }).join("");
-  const walesSectionHtml = usedTypes.length ? `
-  <h3 style="background:#1a3a6a;margin-top:14px">WALES MIXING ORDER — FOLLOW THIS SEQUENCE</h3>
-  <table style="width:100%;border-collapse:collapse;border:1.5px solid #b0c8e8;border-top:none;font-size:11px;">
-    <thead><tr style="background:#e8f0ff;">
-      <th style="width:44px;padding:5px 8px;font-size:9px;font-weight:900;color:#1a3a6a;text-transform:uppercase;text-align:center;">Step</th>
-      <th style="padding:5px 8px;font-size:9px;font-weight:900;color:#1a3a6a;text-transform:uppercase;" colspan="2">Mix Step</th>
-    </tr></thead>
-    <tbody>
-      <tr style="background:#f0f8ff;">
-        <td style="padding:7px 8px;text-align:center;border-bottom:1px solid #dde;vertical-align:middle;"><div style="background:#1a3a6a;color:#fff;font-size:12px;font-weight:900;border-radius:50%;width:26px;height:26px;display:inline-flex;align-items:center;justify-content:center;">1</div></td>
-        <td style="padding:7px 8px;border-bottom:1px solid #dde;vertical-align:middle;"><div style="font-size:10px;font-weight:900;color:#1a3a6a;text-transform:uppercase;letter-spacing:.05em;">WATER — Start Here</div><div style="font-size:9px;color:#888;margin-top:1px;">Fill tank ½ full &mdash; begin agitation</td>
-      </tr>
-      ${walesRows}
-      <tr style="background:#e6f5d0;">
-        <td style="padding:7px 8px;text-align:center;vertical-align:middle;"><div style="background:#2a5c0f;color:#fff;font-size:14px;font-weight:900;border-radius:50%;width:26px;height:26px;display:inline-flex;align-items:center;justify-content:center;">✓</div></td>
-        <td style="padding:7px 8px;vertical-align:middle;"><div style="font-size:10px;font-weight:900;color:#2a5c0f;text-transform:uppercase;letter-spacing:.05em;">Fill to ${galDisp(lessThanOneTank ? thisLoadTankGal : (form.tankSize||"0"))}</td>
-      </tr>
-    </tbody>
-  </table>` : "";
-
   // Chem section heading and content depend on scenario
   const chemSectionHtml = lessThanOneTank ? `
   <div style="display:flex;gap:10px;align-items:flex-start;margin-bottom:8px;">
     <div style="flex:3;min-width:0;border-top:3px solid #2a5c0f;border-radius:3px 3px 0 0;">
-      <h3 style="font-size:9px;display:block;border-radius:0;width:100%;">Chemical Mix &mdash; This Load (${acDisp(totalAcres)} &mdash; ${galDisp(thisLoadTankGal)})</h3>
+      <h3 style="font-size:9px;display:block;border-radius:0;width:100%;">Chemical Mix &mdash; WALES Order &mdash; This Load (${acDisp(totalAcres)} &mdash; ${galDisp(thisLoadTankGal)})</h3>
       <table><thead>${colHdr(true)}</thead><tbody>${thisLoadChemRows}</tbody></table>
     </div>
     <div style="flex:1;min-width:0;border-top:3px solid #2a5c0f;border-radius:3px 3px 0 0;">${tankSetupHtml}</div>
   </div>` : `
   <div style="display:flex;gap:10px;align-items:flex-start;margin-bottom:8px;">
     <div style="flex:3;min-width:0;border-top:3px solid #2a5c0f;border-radius:3px 3px 0 0;">
-      <h3 style="font-size:9px;display:block;border-radius:0;width:100%;">Chemical Mix &mdash; Full Tank (${galDisp(form.tankSize)})</h3>
+      <h3 style="font-size:9px;display:block;border-radius:0;width:100%;">Chemical Mix &mdash; WALES Order &mdash; Full Tank (${galDisp(form.tankSize)})</h3>
       <table><thead>${colHdr(false)}</thead><tbody>${fullChemRows}</tbody></table>
     </div>
     <div style="flex:1;min-width:0;border-top:3px solid #2a5c0f;border-radius:3px 3px 0 0;">${tankSetupHtml}</div>
@@ -856,14 +822,12 @@ function printTicket(form, chemicals, totalAcres, fieldSchedule, orgName, isMetr
           const fmt = r.roundQtr && r.isOzUnit
             ? (fmtOzAsDecimalGal(allLoadsOz) || "—")
             : fmtTankAmount(allLoadsOz, r.chem.unit);
-          const lbOzSub = r.isDryOzUnit ? fmtDryOzAsLbOz(allLoadsOz) : null;
           const jugSub  = r.chem.containerSize ? fmtContainerCount(allLoadsOz, r.chem) : (r.jug2_5gal ? fmtJugCount(allLoadsOz) : null);
           return `<tr${ri%2===1?' style="background:#f4f7ff;"':''}>
             <td style="padding:3px 6px;font-size:9px;color:#111;">${r.chem.name}</td>
             <td style="padding:3px 6px;text-align:right;font-size:9px;color:#111;white-space:nowrap;">
               ${fmt}
-              ${lbOzSub ? `<div style="font-size:7.5px;color:#888">${lbOzSub}</div>` : ""}
-              ${jugSub  ? `<div style="font-size:7.5px;font-weight:700;color:#7a3a9a">${jugSub}</div>` : ""}
+                ${jugSub  ? `<div style="font-size:7.5px;font-weight:700;color:#7a3a9a">${jugSub}</div>` : ""}
             </td>
           </tr>`;
         }).join("")}</tbody>
@@ -1369,9 +1333,6 @@ function ChemicalRow({ chem, chemicals, tankSize, galPerAcre, totalAcres, onChan
 
   const tankDisplay    = fmtFull(tankRaw);
   const partialDisplay = partialAc > 0.01 ? fmtPartial(partialRaw) : null;
-  // For dry oz: show lbs+oz conversion as sub-line
-  const dryOzSubline   = isDryOzUnit && tankRaw > 0
-    ? fmtDryOzAsLbOz(tankRaw) : null;
   // Container count — from library containerSize (takes priority) or legacy jug checkbox
   const hasLibraryContainer = !!(selected?.containerSize);
   const containerLabel      = hasLibraryContainer
@@ -1431,7 +1392,7 @@ function ChemicalRow({ chem, chemicals, tankSize, galPerAcre, totalAcres, onChan
           <div style={{ fontSize:10.5, color: t_.mut, marginTop:4 }}>= {parseFloat(galtankLabelRate).toFixed(2)} {baseUnit}/ac</div>
         )}
 
-        {(isOzUnit || dryOzSubline || containerLabel) && (
+        {(isOzUnit || containerLabel) && (
           <div style={{ display:"flex", alignItems:"center", gap:8, marginTop:9, flexWrap:"wrap" }}>
             {isOzUnit && (
               <button onClick={() => onChange("roundQtrGal", !roundQtr)} style={{
@@ -1528,7 +1489,6 @@ function ChemicalRow({ chem, chemicals, tankSize, galPerAcre, totalAcres, onChan
             <div style={{ ...amtLabel, color: t_.mut }}>Full tank</div>
             <div style={{ fontFamily:"'Space Grotesk',monospace", fontWeight:700, color: t_.onGreen, fontSize:20, lineHeight:1.15 }}>{tankDisplay}</div>
             {roundQtr && isOzUnit && tankRaw > 0 && <div style={{ fontSize:10.5, color: t_.mut }}>{Math.round(tankRaw)} oz</div>}
-            {dryOzSubline && <div style={{ fontSize:11, color: t_.mut }}>{dryOzSubline}</div>}
             {containerLabel && <div style={{ fontSize:11, color: t_.mut, fontWeight:600, marginTop:2 }}>📦 {containerLabel}</div>}
             {partialDisplay && (
               <div style={{ marginTop:6, paddingTop:6, borderTop:`1px dashed ${t_.inputLine}` }}>
