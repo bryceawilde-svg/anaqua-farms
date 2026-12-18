@@ -5328,8 +5328,7 @@ export default function App() {
                     const chem = chemicals.find(c => c.id === r.chemId);
                     return chem && { name: chem.name, unit: chem.unit, ratePerAcre: resolveChemRow(r, chem, acreLoadsRaw, form, totalAcres).effRate };
                   }).filter(Boolean);
-                  return <CostButton theme={theme} lines={costLines(items, chemicals)} acresPerLoad={acreLoadsRaw} totalAcres={totalAcres} isMetric={isMetric}
-                    spotLessPct={isTargetZone(form) ? parseFloat(form.targetZonePct) : 0} />;
+                  return <CostButton theme={theme} lines={costLines(items, chemicals)} acresPerLoad={acreLoadsRaw} totalAcres={totalAcres} isMetric={isMetric} />;
                 })()}
               </div>
 
@@ -6025,8 +6024,7 @@ export default function App() {
                             TANK MIX
                             {!isViewer && (
                               <CostButton theme={theme} lines={costLines(t.chemicals, chemicals)} isMetric={isMetric}
-                                acresPerLoad={calcTotals({ ...t, ratePerAcre: 0 }).acreLoadsRaw} totalAcres={parseFloat(t.totalAcres) || 0}
-                                spotLessPct={isTargetZone(t) ? parseFloat(t.targetZonePct) : 0} />
+                                acresPerLoad={calcTotals({ ...t, ratePerAcre: 0 }).acreLoadsRaw} totalAcres={parseFloat(t.totalAcres) || 0} />
                             )}
                           </div>
                             <div style={{ marginBottom:14 }}>
