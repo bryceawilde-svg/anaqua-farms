@@ -2413,7 +2413,8 @@ export default function App() {
     showToast(`Posting now shows the last ${days} days.`, "success");
   };
 
-  // New link first, then retire the old one, so the farm is never left with none.
+  // The database allows one active link per farm, so retire the old one first and
+  // put it back if the new one can't be made — the farm is never left with none.
   const replaceReiLink = async (old) => {
     if (!window.confirm(
       "Replace the posting link?\n\nThe QR code on every poster you have printed will stop working. " +
@@ -2421,16 +2422,26 @@ export default function App() {
     )) return;
     if (!currentOrg?.id || !session?.user?.id) return;
     setReiWorking(true);
+    const revokedAt = new Date().toISOString();
+    const { error: revErr } = await supabase.from("rei_links").update({ revoked_at: revokedAt }).eq("id", old.id);
+    if (revErr) { setReiWorking(false); showToast("Could not replace the link: " + revErr.message); return; }
     const { data, error } = await supabase.from("rei_links").insert({
       org_id: currentOrg.id, token: newReiToken(), window_days: old.window_days, created_by: session.user.id,
     }).select("id, token, label, window_days, created_at, expires_at, revoked_at").single();
-    if (error) { setReiWorking(false); showToast("Could not replace the link: " + error.message); return; }
-    const revokedAt = new Date().toISOString();
-    const { error: revErr } = await supabase.from("rei_links").update({ revoked_at: revokedAt }).eq("id", old.id);
+    if (error) {
+      const { error: undoErr } = await supabase.from("rei_links").update({ revoked_at: null }).eq("id", old.id);
+      setReiWorking(false);
+      if (undoErr) {
+        setReiLinks(ls => ls.map(l => l.id === old.id ? { ...l, revoked_at: revokedAt } : l));
+        showToast("The old link was revoked but no new one could be made. Use Create posting.");
+      } else {
+        showToast("Could not replace the link: " + error.message + " Your current link still works.");
+      }
+      return;
+    }
     setReiWorking(false);
-    setReiLinks(ls => [data, ...ls.map(l => l.id === old.id && !revErr ? { ...l, revoked_at: revokedAt } : l)]);
-    if (revErr) showToast("New link made, but the old one is still active: " + revErr.message);
-    else showToast("Link replaced. Print the new poster for the field gate.", "success");
+    setReiLinks(ls => [data, ...ls.map(l => l.id === old.id ? { ...l, revoked_at: revokedAt } : l)]);
+    showToast("Link replaced. Print the new poster for the field gate.", "success");
   };
 
   const revokeReiLink = async (id) => {
