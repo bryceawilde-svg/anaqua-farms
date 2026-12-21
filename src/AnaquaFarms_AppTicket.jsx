@@ -2420,7 +2420,8 @@ export default function App() {
     showToast(`Posting now shows the last ${days} days.`, "success");
   };
 
-  // New link first, then retire the old one, so the farm is never left with none.
+  // The database allows one active link per farm, so retire the old one first and
+  // put it back if the new one can't be made — the farm is never left with none.
   const replaceReiLink = async (old) => {
     if (!window.confirm(
       "Replace the posting link?\n\nThe QR code on every poster you have printed will stop working. " +
@@ -2428,16 +2429,26 @@ export default function App() {
     )) return;
     if (!currentOrg?.id || !session?.user?.id) return;
     setReiWorking(true);
+    const revokedAt = new Date().toISOString();
+    const { error: revErr } = await supabase.from("rei_links").update({ revoked_at: revokedAt }).eq("id", old.id);
+    if (revErr) { setReiWorking(false); showToast("Could not replace the link: " + revErr.message); return; }
     const { data, error } = await supabase.from("rei_links").insert({
       org_id: currentOrg.id, token: newReiToken(), window_days: old.window_days, created_by: session.user.id,
     }).select("id, token, label, window_days, created_at, expires_at, revoked_at").single();
-    if (error) { setReiWorking(false); showToast("Could not replace the link: " + error.message); return; }
-    const revokedAt = new Date().toISOString();
-    const { error: revErr } = await supabase.from("rei_links").update({ revoked_at: revokedAt }).eq("id", old.id);
+    if (error) {
+      const { error: undoErr } = await supabase.from("rei_links").update({ revoked_at: null }).eq("id", old.id);
+      setReiWorking(false);
+      if (undoErr) {
+        setReiLinks(ls => ls.map(l => l.id === old.id ? { ...l, revoked_at: revokedAt } : l));
+        showToast("The old link was revoked but no new one could be made. Use Create posting.");
+      } else {
+        showToast("Could not replace the link: " + error.message + " Your current link still works.");
+      }
+      return;
+    }
     setReiWorking(false);
-    setReiLinks(ls => [data, ...ls.map(l => l.id === old.id && !revErr ? { ...l, revoked_at: revokedAt } : l)]);
-    if (revErr) showToast("New link made, but the old one is still active: " + revErr.message);
-    else showToast("Link replaced. Print the new poster for the field gate.", "success");
+    setReiLinks(ls => [data, ...ls.map(l => l.id === old.id ? { ...l, revoked_at: revokedAt } : l)]);
+    showToast("Link replaced. Print the new poster for the field gate.", "success");
   };
 
   const revokeReiLink = async (id) => {
@@ -6742,10 +6753,10 @@ export default function App() {
 
               {addPersonOpen && (
                 // Phones: a bottom sheet. Desktop: a centered dialog.
-                <div style={{ position:"fixed", inset:0, zIndex:200, display:"flex", flexDirection:"column", justifyContent: isMobile ? "flex-end" : "center", alignItems: isMobile ? "stretch" : "center" }}>
+                <div style={{ position:"fixed", inset:0, zIndex:950, display:"flex", flexDirection:"column", justifyContent: isMobile ? "flex-end" : "center", alignItems: isMobile ? "stretch" : "center" }}>
                   <div onClick={() => setAddPersonOpen(false)} style={{ position:"absolute", inset:0, background:"rgba(10,20,14,0.45)" }} />
-                  <div role="dialog" aria-label="New applicator" style={{ position:"relative", background: theme.canvas, borderRadius: isMobile ? "26px 26px 0 0" : 20, padding: isMobile ? "16px 16px 26px" : "22px 22px 22px",
-                    width: isMobile ? "auto" : 440, boxSizing:"border-box", boxShadow:"0 -12px 40px rgba(0,0,0,0.28)", maxHeight:"85vh", overflowY:"auto" }}>
+                  <div role="dialog" aria-label="New applicator" style={{ position:"relative", background: theme.canvas, borderRadius: isMobile ? "26px 26px 0 0" : 20, padding: isMobile ? "16px 16px max(26px, calc(14px + env(safe-area-inset-bottom)))" : "22px 22px 22px",
+                    width: isMobile ? "auto" : 440, boxSizing:"border-box", boxShadow:"0 -12px 40px rgba(0,0,0,0.28)", maxHeight:"85dvh", overflowY:"auto", overscrollBehavior:"contain" }}>
                     {isMobile && <div style={{ width:40, height:4, borderRadius:999, background: theme.dash, margin:"0 auto 14px" }} />}
                     <div style={{ display:"flex", alignItems:"center", justifyContent:"space-between", marginBottom:16 }}>
                       <div style={{ fontSize:19, fontWeight:800, color: theme.ink }}>New applicator</div>
@@ -7038,9 +7049,10 @@ export default function App() {
             )}
 
             {isMobile && addChemOpen && (
-              <div style={{ position:"fixed", inset:0, zIndex:200, display:"flex", flexDirection:"column", justifyContent:"flex-end" }}>
+              <div style={{ position:"fixed", inset:0, zIndex:950, display:"flex", flexDirection:"column", justifyContent:"flex-end" }}>
                 <div onClick={() => setAddChemOpen(false)} style={{ position:"absolute", inset:0, background:"rgba(10,20,14,0.45)" }} />
-                <div style={{ position:"relative", background: theme.canvas, borderRadius:"26px 26px 0 0", padding:"16px 16px 26px", boxShadow:"0 -12px 40px rgba(0,0,0,0.28)", maxHeight:"85vh", overflowY:"auto" }}>
+                {/* Above the bottom nav (z 900), or it covers Save. dvh so the iOS toolbar and keyboard don't push Save off-screen. */}
+                <div style={{ position:"relative", background: theme.canvas, borderRadius:"26px 26px 0 0", padding:"16px 16px max(26px, calc(14px + env(safe-area-inset-bottom)))", boxShadow:"0 -12px 40px rgba(0,0,0,0.28)", maxHeight:"85dvh", overflowY:"auto", overscrollBehavior:"contain", WebkitOverflowScrolling:"touch" }}>
                   <div style={{ width:40, height:4, borderRadius:999, background: theme.dash, margin:"0 auto 14px" }} />
                   <div style={{ display:"flex", alignItems:"center", justifyContent:"space-between", marginBottom:16 }}>
                     <div style={{ fontSize:19, fontWeight:800, color: theme.ink }}>New chemical</div>
@@ -8045,7 +8057,13 @@ export default function App() {
                     </select>
                   );
 
+                  // Every farm gets its link from the database when it is created, so this
+                  // only shows if a farm's link was revoked by hand. It is the way back.
                   if (!link) return (
+                    <>
+                    <div style={{ ...noteT, marginBottom:8 }}>
+                      This farm has no active posting link. Make one, then print the poster.
+                    </div>
                     <div style={{ display:"flex", gap:6, alignItems:"flex-end", flexWrap:"wrap", marginBottom:4 }}>
                       <div style={{ flex:"1 1 130px", minWidth:0 }}>
                         <label style={{ ...labelT, marginBottom:5 }}>Show the last</label>
@@ -8056,6 +8074,7 @@ export default function App() {
                         {reiWorking ? "…" : "Create posting"}
                       </button>
                     </div>
+                    </>
                   );
 
                   const url = reiPostingUrl(link.token);
