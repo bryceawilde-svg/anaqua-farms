@@ -6682,10 +6682,10 @@ export default function App() {
 
               {addPersonOpen && (
                 // Phones: a bottom sheet. Desktop: a centered dialog.
-                <div style={{ position:"fixed", inset:0, zIndex:200, display:"flex", flexDirection:"column", justifyContent: isMobile ? "flex-end" : "center", alignItems: isMobile ? "stretch" : "center" }}>
+                <div style={{ position:"fixed", inset:0, zIndex:950, display:"flex", flexDirection:"column", justifyContent: isMobile ? "flex-end" : "center", alignItems: isMobile ? "stretch" : "center" }}>
                   <div onClick={() => setAddPersonOpen(false)} style={{ position:"absolute", inset:0, background:"rgba(10,20,14,0.45)" }} />
-                  <div role="dialog" aria-label="New applicator" style={{ position:"relative", background: theme.canvas, borderRadius: isMobile ? "26px 26px 0 0" : 20, padding: isMobile ? "16px 16px 26px" : "22px 22px 22px",
-                    width: isMobile ? "auto" : 440, boxSizing:"border-box", boxShadow:"0 -12px 40px rgba(0,0,0,0.28)", maxHeight:"85vh", overflowY:"auto" }}>
+                  <div role="dialog" aria-label="New applicator" style={{ position:"relative", background: theme.canvas, borderRadius: isMobile ? "26px 26px 0 0" : 20, padding: isMobile ? "16px 16px max(26px, calc(14px + env(safe-area-inset-bottom)))" : "22px 22px 22px",
+                    width: isMobile ? "auto" : 440, boxSizing:"border-box", boxShadow:"0 -12px 40px rgba(0,0,0,0.28)", maxHeight:"85dvh", overflowY:"auto", overscrollBehavior:"contain" }}>
                     {isMobile && <div style={{ width:40, height:4, borderRadius:999, background: theme.dash, margin:"0 auto 14px" }} />}
                     <div style={{ display:"flex", alignItems:"center", justifyContent:"space-between", marginBottom:16 }}>
                       <div style={{ fontSize:19, fontWeight:800, color: theme.ink }}>New applicator</div>
@@ -6978,9 +6978,10 @@ export default function App() {
             )}
 
             {isMobile && addChemOpen && (
-              <div style={{ position:"fixed", inset:0, zIndex:200, display:"flex", flexDirection:"column", justifyContent:"flex-end" }}>
+              <div style={{ position:"fixed", inset:0, zIndex:950, display:"flex", flexDirection:"column", justifyContent:"flex-end" }}>
                 <div onClick={() => setAddChemOpen(false)} style={{ position:"absolute", inset:0, background:"rgba(10,20,14,0.45)" }} />
-                <div style={{ position:"relative", background: theme.canvas, borderRadius:"26px 26px 0 0", padding:"16px 16px 26px", boxShadow:"0 -12px 40px rgba(0,0,0,0.28)", maxHeight:"85vh", overflowY:"auto" }}>
+                {/* Above the bottom nav (z 900), or it covers Save. dvh so the iOS toolbar and keyboard don't push Save off-screen. */}
+                <div style={{ position:"relative", background: theme.canvas, borderRadius:"26px 26px 0 0", padding:"16px 16px max(26px, calc(14px + env(safe-area-inset-bottom)))", boxShadow:"0 -12px 40px rgba(0,0,0,0.28)", maxHeight:"85dvh", overflowY:"auto", overscrollBehavior:"contain", WebkitOverflowScrolling:"touch" }}>
                   <div style={{ width:40, height:4, borderRadius:999, background: theme.dash, margin:"0 auto 14px" }} />
                   <div style={{ display:"flex", alignItems:"center", justifyContent:"space-between", marginBottom:16 }}>
                     <div style={{ fontSize:19, fontWeight:800, color: theme.ink }}>New chemical</div>
