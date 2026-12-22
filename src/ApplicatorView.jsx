@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import ApplicatorMapView from "./ApplicatorMapView";
+import { pinGroups } from "./utils/driftMap";
 import TargetZoneBadge, { isTargetZone } from "./TargetZoneBadge";
 import { AttachmentStrip } from "./Attachments";
 import { attachmentList } from "./utils/attachments";
-import { avoidWinds, goodWinds, hazardsAtRiskFor, hazardLine, windList } from "./utils/drift";
+import { avoidWinds, goodWinds, hazardLabel, hazardsAtRiskFor, hazardLine, windList } from "./utils/drift";
 
 function fmtDate(d) {
   if (!d) return "";
@@ -497,6 +498,13 @@ export default function ApplicatorView({ tickets, fieldLibrary, onSaveFieldSched
     </>
   );
 
+  // Pinned drift risks beside the fields still to spray, red when the wind blows toward one.
+  const driftPins = pinGroups(driftHazards.filter(h => pendingFields.some(f => f.id === h.field_id))).map(p => ({
+    key: p.key, lat: p.lat, lng: p.lng, kind: p.kind,
+    risk: p.rows.some(h => hazardsAtRiskFor([h], windFor(getEntry(h.field_id)).wind, mix).length > 0),
+    label: p.rows.map(h => `${pendingFields.find(f => f.id === h.field_id).name}: ${hazardLabel(h)}`).join(" · "),
+  }));
+
   const mapEl = (
     <ApplicatorMapView
       fields={enriched}
@@ -507,6 +515,7 @@ export default function ApplicatorView({ tickets, fieldLibrary, onSaveFieldSched
       height={onStage ? "100%" : (isMobile ? "min(52vh, 440px)" : "calc(100vh - 124px)")}
       borderRadius={0}
       padBottom={onStage ? PEEK + 12 : 0}
+      driftPins={driftPins}
     />
   );
 

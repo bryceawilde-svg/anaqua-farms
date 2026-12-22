@@ -19,6 +19,7 @@ import { readTableRows } from "./import/readers";
 import { detectChemColumns, CHEM_ROLE_LABELS } from "./import/chemicals";
 import ApplicatorView from "./ApplicatorView";
 import FieldHistoryMap from "./FieldHistoryMap";
+import DriftMap from "./DriftMap";
 import ScoutingView from "./ScoutingView";
 import ScoutingForm from "./ScoutingForm";
 import TargetZoneBadge, { isTargetZone } from "./TargetZoneBadge";
@@ -2132,6 +2133,7 @@ export default function App() {
   // product sprayed and whether a field is already on an open ticket.
   const [fieldFilters, setFieldFilters] = useState(EMPTY_FIELD_FILTERS);
   const [fieldMapView, setFieldMapView] = useState(false);
+  const [mapMode, setMapMode] = useState("history");  // Map tab: history | drift
   const [chemSearch,  setChemSearch]  = useState({});   // keyed by chemRow.id
   const [showChemDrop,setShowChemDrop]= useState({});   // keyed by chemRow.id
   const [manualTank,     setManualTank]     = useState(false);
@@ -3999,7 +4001,7 @@ export default function App() {
     : view === "scouting" ? ["Scouting", "Open problems by field — crossed off when the field is sprayed for them"]
     : view === "applicator" ? [isViewer ? "Applications" : "Cab", `${queuedCount} queued · live application queue`]
     : view === "fieldMgr" ? ["Fields", "Field library, boundaries & imports"]
-    : view === "fieldMap" ? ["Map", "Tap a field to see every ticket that included it"]
+    : view === "fieldMap" ? ["Map", mapMode === "drift" ? "Pin what drift could hurt and check it against the wind" : "Tap a field to see every ticket that included it"]
     : view === "chemMgr" ? ["Chemicals", "Chemical library & target pests"]
     : view === "equipMgr" ? (libTab === "people" ? ["People", "Licensed applicators & operators"] : ["Equipment", "Sprayers & application rates"])
     : view === "team" ? ["Account", "Profile, members & organization"]
@@ -4050,7 +4052,7 @@ export default function App() {
                     : `Draft · No. ${String((Math.max(0, ...tickets.map(t=>t.ticketNumber||0)) + 1)).padStart(3,"0")}`)
                 : view === "log" ? `${currentOrg?.name || "Your farm"} · ${tickets.length} record${tickets.length!==1?"s":""}`
                 : view === "applicator" ? `${tickets.filter(t=>t.team_view && t.queue_status !== "completed").length} queued · tap a ticket to spray`
-                : view === "fieldMap" ? "Tap a field to see its spray history"
+                : view === "fieldMap" ? (mapMode === "drift" ? "Drift risks and the wind" : "Tap a field to see its spray history")
                 : view === "scouting" ? "Open problems by field"
                 : null}
             </div>
@@ -4233,7 +4235,21 @@ export default function App() {
           <div style={{ position:"fixed", zIndex:50, left: isMobile ? 0 : sideW, right:0,
             top: isMobile ? headerH : 68,
             bottom: isMobile ? "calc(58px + max(22px, env(safe-area-inset-bottom)))" : 0 }}>
-            <FieldHistoryMap fields={fieldLibrary} tickets={tickets} theme={theme} isMobile={isMobile} onOpenTicket={openTicketFromMap} />
+            {(() => {
+              const modes = (
+                <div style={{ display:"inline-flex", gap:3, padding:3, borderRadius:12, background: theme.card, boxShadow:"0 2px 10px rgba(0,0,0,0.25)" }}>
+                  {[["history","History"],["drift","Drift"]].map(([k, label]) => (
+                    <button key={k} type="button" onClick={() => setMapMode(k)} aria-pressed={mapMode === k}
+                      style={{ padding:"9px 18px", borderRadius:9, border:"none", cursor:"pointer", fontFamily:"inherit", fontSize:14, fontWeight:800,
+                        background: mapMode === k ? theme.header : "transparent", color: mapMode === k ? "#fff" : theme.ink2 }}>{label}</button>
+                  ))}
+                </div>
+              );
+              return mapMode === "drift"
+                ? <DriftMap fields={fieldLibrary} hazards={driftHazards} onHazardsChange={setDriftHazards} orgId={currentOrg?.id}
+                    farmLat={currentOrg?.farm_lat} farmLng={currentOrg?.farm_lng} theme={theme} isMobile={isMobile} showToast={showToast} topSlot={modes} />
+                : <FieldHistoryMap fields={fieldLibrary} tickets={tickets} theme={theme} isMobile={isMobile} onOpenTicket={openTicketFromMap} topSlot={modes} />;
+            })()}
           </div>
         )}
 

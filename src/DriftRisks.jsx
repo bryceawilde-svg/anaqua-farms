@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { HAZARD_KINDS, NEIGHBOR_TRAITS, avoidWinds, hazardLabel, traitsLabel } from "./utils/drift";
+import { HAZARD_KINDS, NEIGHBOR_TRAITS, avoidWinds, hazardLabel, isInside, traitsLabel } from "./utils/drift";
 import { addHazards, removeHazard } from "./utils/driftStore";
 
 // Drift risks beside a field (houses, a sensitive crop, water…): which side, what it is,
@@ -7,6 +7,7 @@ import { addHazards, removeHazard } from "./utils/driftStore";
 // Fields tab so both work the same way.
 //   <DriftList>    — the field's saved risks, with × to remove
 //   <DriftCompass> — tap the side(s) and what it is (controlled)
+//   <DriftKind>    — just what it is, for a pin on the drift map
 //   <DriftEditor>  — list + compass + its own Save, for the Fields tab
 
 export function DriftList({ hazards, theme, onRemove }) {
@@ -30,24 +31,10 @@ export function DriftList({ hazards, theme, onRemove }) {
   );
 }
 
-export function DriftCompass({ sides, onSides, kind, onKind, traits = [], onTraits, theme }) {
-  const any = sides.length > 0;
+// What the risk is, and a sensitive crop's traits.
+export function DriftKind({ kind, onKind, traits = [], onTraits, theme }) {
   return (
-    <div>
-      <div style={{ fontSize: 12.5, color: theme.ink2, marginBottom: 8 }}>Which side of the field is it on?</div>
-      {/* The field in the middle; tap the sides it's on */}
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 6, maxWidth: 240, margin: "0 auto 12px" }}>
-        {["NW", "N", "NE", "W", null, "E", "SW", "S", "SE"].map((d, i) => d ? (
-          <button key={d} type="button" onClick={() => onSides(sides.includes(d) ? sides.filter(x => x !== d) : [...sides, d])}
-            style={{ padding: "11px 0", borderRadius: 10, fontSize: 14, fontWeight: 800, cursor: "pointer", fontFamily: "inherit",
-              border: `2px solid ${sides.includes(d) ? theme.amber || theme.green : "transparent"}`,
-              background: sides.includes(d) ? (theme.tintAmber || theme.tintGreen) : theme.fill,
-              color: sides.includes(d) ? (theme.amber || theme.onGreen) : theme.ink2 }}>{d}</button>
-        ) : (
-          <div key={i} style={{ display: "flex", alignItems: "center", justifyContent: "center", fontSize: 11, fontWeight: 800, color: theme.mut,
-            border: `1.5px dashed ${theme.line}`, borderRadius: 10 }}>FIELD</div>
-        ))}
-      </div>
+    <>
       <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 10 }}>
         {HAZARD_KINDS.map(k => {
           const on = kind === k.key;
@@ -73,6 +60,29 @@ export function DriftCompass({ sides, onSides, kind, onKind, traits = [], onTrai
           </div>
         </div>
       )}
+    </>
+  );
+}
+
+export function DriftCompass({ sides, onSides, kind, onKind, traits = [], onTraits, theme }) {
+  const any = sides.length > 0;
+  return (
+    <div>
+      <div style={{ fontSize: 12.5, color: theme.ink2, marginBottom: 8 }}>Which side of the field is it on?</div>
+      {/* The field in the middle; tap the sides it's on */}
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 6, maxWidth: 240, margin: "0 auto 12px" }}>
+        {["NW", "N", "NE", "W", null, "E", "SW", "S", "SE"].map((d, i) => d ? (
+          <button key={d} type="button" onClick={() => onSides(sides.includes(d) ? sides.filter(x => x !== d) : [...sides, d])}
+            style={{ padding: "11px 0", borderRadius: 10, fontSize: 14, fontWeight: 800, cursor: "pointer", fontFamily: "inherit",
+              border: `2px solid ${sides.includes(d) ? theme.amber || theme.green : "transparent"}`,
+              background: sides.includes(d) ? (theme.tintAmber || theme.tintGreen) : theme.fill,
+              color: sides.includes(d) ? (theme.amber || theme.onGreen) : theme.ink2 }}>{d}</button>
+        ) : (
+          <div key={i} style={{ display: "flex", alignItems: "center", justifyContent: "center", fontSize: 11, fontWeight: 800, color: theme.mut,
+            border: `1.5px dashed ${theme.line}`, borderRadius: 10 }}>FIELD</div>
+        ))}
+      </div>
+      <DriftKind kind={kind} onKind={onKind} traits={traits} onTraits={onTraits} theme={theme} />
       <div style={{ fontSize: 13, color: any ? theme.ink : theme.mut, fontWeight: any ? 700 : 500 }}>
         {any
           ? <>Don't spray with a <span style={{ color: theme.amber || theme.ink }}>{avoidWinds(sides.map(direction => ({ direction }))).join(", ")}</span> wind</>
@@ -129,7 +139,7 @@ export function DriftEditor({ field, orgId, hazards, onHazardsChange, theme, sho
 // A short badge for field lists: "⚠ Houses N, Water E".
 export function DriftBadge({ hazards, theme }) {
   if (!hazards.length) return null;
-  const short = hazards.map(h => `${HAZARD_KINDS.find(k => k.key === h.kind)?.label || "Risk"}${traitsLabel(h) ? ` (${traitsLabel(h)})` : ""} ${h.direction}`).join(", ");
+  const short = hazards.map(h => `${HAZARD_KINDS.find(k => k.key === h.kind)?.label || "Risk"}${traitsLabel(h) ? ` (${traitsLabel(h)})` : ""} ${isInside(h) ? "inside" : h.direction}`).join(", ");
   return (
     <span style={{ background: theme.tintAmber, color: theme.amber, borderRadius: 6, padding: "3px 8px", fontSize: 10.5, fontWeight: 800, lineHeight: 1.5 }}>⚠ {short}</span>
   );

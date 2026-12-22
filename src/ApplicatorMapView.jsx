@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { boundaryGroups, outlineTooltip } from "./utils/sharedBoundary";
+import { pinIcon } from "./utils/pinIcon";
 
 const LIB_STYLE   = { color: "#e000e0", weight: 2,   fillColor: "#e67be6", fillOpacity: 0.35, opacity: 1 };
 const BASE_STYLE  = { color: "#1e6fd9", weight: 2.5, fillColor: "#3d8bff", fillOpacity: 0.45, opacity: 1 };
@@ -17,7 +18,7 @@ const ME_ICON = L.divIcon({
 
 // padBottom keeps fields clear of anything covering the foot of the map — in
 // the cab that's the details sheet you drag up over it.
-export default function ApplicatorMapView({ fields, libraryFields = [], focusFieldId, completedFieldIds = [], onFieldClick, height = 280, borderRadius = 6, padBottom = 0 }) {
+export default function ApplicatorMapView({ fields, libraryFields = [], focusFieldId, completedFieldIds = [], onFieldClick, height = 280, borderRadius = 6, padBottom = 0, driftPins = [] }) {
   const containerRef = useRef(null);
   const mapRef       = useRef(null);
   const layersRef    = useRef({});  // ticket field id → L.geoJSON layer (shared outlines: one layer, several ids)
@@ -179,6 +180,18 @@ export default function ApplicatorMapView({ fields, libraryFields = [], focusFie
       map.fitBounds(merged, fitPad(24));
     }
   }, [fieldKey, libKey]); // eslint-disable-line
+
+  // Pinned drift risks beside this ticket's fields: [{ key, lat, lng, kind, risk, label }]
+  const pinKey = driftPins.map(p => `${p.key}:${p.risk}:${p.label}`).join("|");
+  useEffect(() => {
+    const layer = L.layerGroup().addTo(mapRef.current);
+    driftPins.forEach(p => {
+      const text = document.createElement("span");
+      text.textContent = p.label;
+      L.marker([p.lat, p.lng], { icon: pinIcon(p.kind, p.risk) }).bindTooltip(text, { direction: "top", offset: [0, -16] }).addTo(layer);
+    });
+    return () => layer.remove();
+  }, [pinKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Highlight + fly to focused field
   useEffect(() => {

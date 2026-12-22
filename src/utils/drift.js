@@ -20,19 +20,30 @@ const rot = (dir, steps) => DIRS[(DIRS.indexOf(dir) + steps + 8) % 8];
 // Winds that blow toward a risk on the given side of the field.
 export const avoidWindsFor = (side) => DIRS.includes(side) ? [rot(side, 3), rot(side, 4), rot(side, 5)] : [];
 
+// The winds to avoid for one risk. A pinned one carries its own list, worked out from
+// where it sits against the boundary; one noted by side uses the three toward that side.
+const windsFor = (h) => h.avoid_winds?.length ? h.avoid_winds : avoidWindsFor(h.direction);
+
 // Every wind to avoid for a set of risks, in compass order.
 export const avoidWinds = (hazards) => {
-  const s = new Set((hazards || []).flatMap(h => avoidWindsFor(h.direction)));
+  const s = new Set((hazards || []).flatMap(windsFor));
   return DIRS.filter(d => s.has(d));
 };
 
 // The risks a given wind would carry spray toward.
 export const hazardsAtRisk = (hazards, wind) =>
-  DIRS.includes(wind) ? (hazards || []).filter(h => avoidWindsFor(h.direction).includes(wind)) : [];
+  DIRS.includes(wind) ? (hazards || []).filter(h => windsFor(h).includes(wind)) : [];
 
+// A pin every wind can reach sits inside the field's outline, so it has no side.
+export const isInside = (h) => h.avoid_winds?.length === DIRS.length;
+export const fmtFeet = (ft) => ft < 1000 ? `${ft} ft` : `${(Math.floor(ft / 528) / 10).toFixed(1)} mi`;
+
+// "Houses to the N", or for a pin "Houses 320 ft to the N"
 export const hazardLabel = (h) => {
   const t = traitsLabel(h);
-  return `${KIND_LABEL[h.kind] || "Risk"}${t ? ` (${t})` : ""} to the ${h.direction}`;
+  const name = `${KIND_LABEL[h.kind] || "Risk"}${t ? ` (${t})` : ""}`;
+  if (isInside(h)) return `${name} inside the field${h.distance_ft ? `, ${fmtFeet(h.distance_ft)} from the edge` : ""}`;
+  return `${name}${h.distance_ft != null ? ` ${fmtFeet(h.distance_ft)}` : ""} to the ${h.direction}`;
 };
 export const kindLabel = (k) => KIND_LABEL[k] || "Risk";
 
@@ -98,8 +109,7 @@ const groupLabel = (g) => TRAIT_HERBICIDES.find(x => x.key === g)?.label || g;
 
 // One line for a hazard on a ticket: "Sensitive crop (Enlist) to the W · Engenia: not dicamba-tolerant"
 export const hazardLine = (h, chems) => {
-  const t = traitsLabel(h);
-  const base = `${KIND_LABEL[h.kind] || "Risk"}${t ? ` (${t})` : ""} to the ${h.direction}`;
+  const base = hazardLabel(h);
   if (isTolerant(h, chems)) return `${base} · tolerant of this mix`;
   const bad = productConflicts(h, chems);
   return bad.length ? `${base} · ${bad.map(b => `${b.name}: not ${b.groups.map(groupLabel).join("/")}-tolerant`).join("; ")}` : base;

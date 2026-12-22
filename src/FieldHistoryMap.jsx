@@ -44,7 +44,7 @@ const fmtTime = (t) => {
   return `${((h + 11) % 12) + 1}:${String(m || 0).padStart(2, "0")} ${h < 12 ? "AM" : "PM"}`;
 };
 
-export default function FieldHistoryMap({ fields, tickets, theme, isMobile, onOpenTicket, bottomInset = 0 }) {
+export default function FieldHistoryMap({ fields, tickets, theme, isMobile, onOpenTicket, bottomInset = 0, topSlot = null }) {
   const containerRef = useRef(null);
   const mapRef       = useRef(null);
   const layersRef    = useRef({});
@@ -302,6 +302,7 @@ export default function FieldHistoryMap({ fields, tickets, theme, isMobile, onOp
 
       {/* Find a field */}
       <div style={{ position: "absolute", top: 12, left: isMobile ? 12 : 58, right: isMobile ? 12 : (picked ? 450 : 12), maxWidth: 420, zIndex: 1050 }}>
+        {topSlot && <div style={{ marginBottom: 8 }}>{topSlot}</div>}
         <div style={{ display: "flex", alignItems: "center", gap: 8, background: theme.card, borderRadius: 14, padding: "0 12px",
           boxShadow: "0 2px 10px rgba(0,0,0,0.25)" }}>
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={theme.mut} strokeWidth="2.2" strokeLinecap="round"><circle cx="11" cy="11" r="7" /><path d="M20 20l-4-4" /></svg>
