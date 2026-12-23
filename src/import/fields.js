@@ -70,12 +70,61 @@ export function parseNum(s) {
   return isNaN(n) ? null : n;
 }
 
+// "28.5, -97.4", but also the way maps and GPS units write it: "28.51°N, 97.42°W"
+// or degrees-minutes-seconds "28°30'00.0"N 97°24'00.0"W". A hemisphere letter
+// sets the sign (S and W are negative) and says which number is which. Anything
+// that can't be read exactly gives null: no location beats a wrong one.
 export function parseCoord(val) {
-  const s = String(val ?? "").replace(/[()[\]]/g, "").trim();
-  const parts = s.split(/[,;\s/|]+/).filter(Boolean);
-  if (parts.length < 2) return null;
-  const lat = parseFloat(parts[0]), lng = parseFloat(parts[1]);
-  return !isNaN(lat) && !isNaN(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180 && (lat !== 0 || lng !== 0) ? { lat, lng } : null;
+  const s = String(val ?? "").toUpperCase()
+    .replace(/[()[\]]/g, " ").replace(/[−–]/g, "-")
+    .replace(/[º˚]/g, "°").replace(/[′’‘]/g, "'").replace(/[″”“]|''/g, '"');
+  const TOKEN = /\s*(?:(-?\d+(?:\.\d+)?)\s*([°'"])?|([NSEW])|([,;/|]))/y;
+  const tokens = [];
+  for (TOKEN.lastIndex = 0; TOKEN.lastIndex < s.length;) {
+    const at = TOKEN.lastIndex;
+    const m = TOKEN.exec(s);
+    if (!m) { if (/^\s*$/.test(s.slice(at))) break; return null; }
+    tokens.push(m[1] != null ? { num: parseFloat(m[1]), neg: m[1].startsWith("-"), mark: m[2] || "°" } : m[3] ? { hemi: m[3] } : { sep: true });
+  }
+  // Letters come either before every number ("N28.5 W97.4") or after it.
+  const first = tokens.find(t => !t.sep);
+  const prefix = !!first?.hemi;
+  const comps = [];
+  let cur = null;
+  const open = () => { cur = { deg: null, min: null, sec: null, neg: false, hemi: null, closed: false }; comps.push(cur); };
+  for (const t of tokens) {
+    if (t.sep) { cur = null; continue; }
+    if (t.hemi) {
+      if (prefix) { open(); cur.hemi = t.hemi; }
+      else if (cur && cur.deg != null && !cur.hemi) { cur.hemi = t.hemi; cur.closed = true; }
+      else return null;
+      continue;
+    }
+    if (t.mark === "°") {
+      if (!cur || cur.closed || cur.deg != null) open();
+      cur.deg = t.num; cur.neg = t.neg;
+    } else {
+      const k = t.mark === "'" ? "min" : "sec";
+      if (!cur || cur.closed || cur.deg == null || cur[k] != null || t.neg || t.num >= 60) return null;
+      if (k === "min" && cur.sec != null) return null;
+      cur[k] = t.num;
+    }
+  }
+  if (comps.length !== 2 || comps.some(c => c.deg == null)) return null;
+  const value = (c) => {
+    if ((c.min != null || c.sec != null) && !Number.isInteger(c.deg)) return null;
+    const v = Math.abs(c.deg) + (c.min || 0) / 60 + (c.sec || 0) / 3600;
+    if (c.hemi && c.neg) return null; // "-97°W": which did they mean?
+    return c.neg || c.hemi === "S" || c.hemi === "W" ? -v : v;
+  };
+  const axis = (c) => c.hemi === "N" || c.hemi === "S" ? "lat" : c.hemi ? "lng" : null;
+  const [a, b] = comps;
+  const swap = axis(a) === "lng" || axis(b) === "lat";
+  if (axis(a) && axis(a) === axis(b)) return null;
+  const [la, ln] = swap ? [b, a] : [a, b];
+  const lat = value(la), lng = value(ln);
+  if (lat == null || lng == null) return null;
+  return Math.abs(lat) <= 90 && Math.abs(lng) <= 180 && (lat !== 0 || lng !== 0) ? { lat, lng } : null;
 }
 
 // Names that mean "this file is the boundary", not which field it is.
