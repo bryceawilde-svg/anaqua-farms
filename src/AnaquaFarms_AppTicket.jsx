@@ -11,7 +11,7 @@ import { DriftEditor, DriftBadge } from "./DriftRisks";
 import { AcresInput, AcresEditedTag } from "./FieldAcres";
 import { acresEditMark } from "./acresEdit.js";
 import { sharedBoundaryIndex } from "./utils/sharedBoundary";
-import { EMPTY_FIELD_FILTERS, makeFieldFilter, countFieldFilters, lastSprayedByField, sprayedDaysAgo, lastProductByField, daysAgo } from "./fieldFilters";
+import { EMPTY_FIELD_FILTERS, makeFieldFilter, countFieldFilters, lastSprayedByField, sprayedDaysAgo, lastProductByField, daysAgo, sprayRecordDate } from "./fieldFilters";
 import FieldImport from "./FieldImport";
 import CropYears from "./CropYears";
 import { cropYearIndex, loadFieldCrops } from "./cropYearData.js";
@@ -847,18 +847,29 @@ function printTicket(form, chemicals, totalAcres, fieldSchedule, orgName, isMetr
 // Ticket snapshots don't carry the formulation, so classify by name against the library.
 const hasEpaNumber = (epa) => !/^(|n\/?a|none|-+|—)$/i.test((epa ?? "").trim());
 
-function reportableTickets(tickets, chemicals) {
+// Each ticket keeps only the fields actually sprayed (sprayRecordDate: a cab field once
+// it has a stop time; a ticket that never went to the cab, or is completed, on its date),
+// each with its application date, optionally within from–to. Queued tickets and the
+// unfinished fields of a partly done one are not applications, so they're left out.
+function reportableTickets(tickets, chemicals, { from = "", to = "" } = {}) {
   const adjuvants = new Set(chemicals.filter(c => c.formType === "A").map(c => c.name?.trim().toLowerCase()));
   return tickets.flatMap(t => {
     const listed = t.chemicals.filter(c => hasEpaNumber(c.epa) && !adjuvants.has(c.name?.trim().toLowerCase()));
     if (t.chemicals.length && !listed.length) return []; // nothing reportable was applied
-    return [{ ...t, chemicals: listed }];
+    const schedule = t.fieldSchedule || buildFieldSchedule(t.selectedFields, t.timeStart, t.acresPerHour || 75);
+    const records = schedule.flatMap(fs => {
+      const appDate = sprayRecordDate(t, fs);
+      if (!appDate || (from && appDate < from) || (to && appDate > to)) return [];
+      return [{ ...fs, appDate }];
+    });
+    if (!records.length) return [];
+    return [{ ...t, chemicals: listed, records }];
   });
 }
 
 function downloadCSV(allTickets, orgName, isMetric, chemicals) {
   const tickets = reportableTickets(allTickets, chemicals);
-  if (!tickets.length) return;
+  if (!tickets.length) return alert("No sprayed fields to export yet.");
   const areaH  = isMetric ? "ha"    : "ac";
   const windH  = isMetric ? "km/h"  : "mph";
   const tempH  = isMetric ? "C"     : "F";
@@ -873,11 +884,10 @@ function downloadCSV(allTickets, orgName, isMetric, chemicals) {
   ].map(csvCell).join(",");
 
   const rows = tickets.flatMap(t => {
-    const schedule = t.fieldSchedule || buildFieldSchedule(t.selectedFields, t.timeStart, t.acresPerHour || 75);
     const chems    = t.chemicals.length ? t.chemicals : [{ name:"", activeIngredient:"", epa:"", rei:"", ratePerAcre:"", unit:"", totalPerTank:"" }];
-    return schedule.flatMap(fs =>
+    return t.records.flatMap(fs =>
       chems.map(c => [
-        fs.actualDateEnd || fs.actualDateStart || t.date,
+        fs.appDate,
         fs.actualTimeStart || fs.timeStart || "",
         fs.actualTimeEnd   || fs.timeEnd   || "",
         fs.name, fs.acres,
@@ -946,13 +956,13 @@ function downloadChemTemplateCSV() {
   URL.revokeObjectURL(url);
 }
 
-function downloadTDAReport(allTickets, orgName, chemicals) {
-  const tickets = reportableTickets(allTickets, chemicals);
-  if (!tickets.length) return;
+// Returns false when nothing was sprayed (in the range), so the caller can say so.
+function downloadTDAReport(allTickets, orgName, chemicals, range) {
+  const tickets = reportableTickets(allTickets, chemicals, range);
+  if (!tickets.length) return false;
   const rows = tickets.flatMap(t => {
-    const schedule = t.fieldSchedule || buildFieldSchedule(t.selectedFields, t.timeStart, t.acresPerHour || 75);
     const chems    = t.chemicals.length ? t.chemicals : [{ name:"—", epa:"—", rei:"—", ratePerAcre:"—", unit:"—", totalPerTank:"—" }];
-    return schedule.flatMap(fs =>
+    return t.records.flatMap(fs =>
       chems.map(c => {
         const rateNum  = parseFloat(c.ratePerAcre);
         const acresNum = parseFloat(fs.acres);
@@ -962,7 +972,7 @@ function downloadTDAReport(allTickets, orgName, chemicals) {
         const pest = Array.isArray(t.targetPest) ? t.targetPest.join(", ") : (t.targetPest || "—");
         return `
       <tr>
-        <td>${fs.actualDateEnd || fs.actualDateStart || ""}</td>
+        <td>${fs.appDate}</td>
         <td class="nowrap">${fmtTime(fs.actualTimeStart || fs.timeStart)}<br/><span class="sub">to ${fmtTime(fs.actualTimeEnd || fs.timeEnd)}</span></td>
         <td><strong>${fs.name}</strong></td>
         <td>${parseFloat(fs.acres).toFixed(2)} ac</td>
@@ -7885,17 +7895,10 @@ export default function App() {
                   cursor: tickets.length && isPro ? "pointer" : "not-allowed",
                 }}>{isPro ? "CSV" : "🔒 CSV"}</button>
                 <button onClick={() => {
-                  // Free: every record. Pro: the chosen date range.
-                  const filtered = !isPro ? tickets : tickets.filter(t => {
-                    const fs = t.fieldSchedule || [];
-                    const appDate = fs.find(s => s.actualDateEnd)?.actualDateEnd
-                                 || fs.find(s => s.actualDateStart)?.actualDateStart;
-                    if (tdaFrom && appDate < tdaFrom) return false;
-                    if (tdaTo   && appDate > tdaTo)   return false;
-                    return true;
-                  });
-                  if (!filtered.length) return alert("No tickets in selected date range.");
-                  downloadTDAReport(filtered, currentOrg?.name, chemicals);
+                  // Free: every record. Pro: the chosen date range, by each field's own date.
+                  const range = isPro ? { from: tdaFrom, to: tdaTo } : {};
+                  if (downloadTDAReport(tickets, currentOrg?.name, chemicals, range) === false)
+                    alert(isPro && (tdaFrom || tdaTo) ? "No sprayed fields in the selected date range." : "No sprayed fields to report yet.");
                 }} disabled={!tickets.length} style={{
                   ...softBtnT, flex:1, padding:"13px 0", fontSize:14, background: tickets.length ? theme.header : theme.fill,
                   color: tickets.length ? "#fff" : theme.mut, cursor: tickets.length ? "pointer" : "default",
