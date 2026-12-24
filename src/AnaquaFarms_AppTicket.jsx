@@ -2198,7 +2198,7 @@ export default function App() {
   // setHeaderH bails out when the height hasn't changed.
   useLayoutEffect(() => {
     if (headerElRef.current) setHeaderH(headerElRef.current.offsetHeight);
-  }); // eslint-disable-line react-hooks/exhaustive-deps -- every render; settles in one pass
+  }); // no dependency array: runs every render; settles in one pass
   // The cab fills this slot with the open ticket's header instead of "Cab".
   const [cabHeaderEl,  setCabHeaderEl]  = useState(null);
   const [cabDetailOpen, setCabDetailOpen] = useState(false);
