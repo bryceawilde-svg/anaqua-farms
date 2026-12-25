@@ -140,6 +140,10 @@ const FORM_LABELS  = {
 // ── Helpers ────────────────────────────────────────────────────────────────────
 const OZ_PER_GAL = 128;
 
+// The organization columns the app keeps in currentOrg. A new farm is re-read with
+// the same list, so its trial (trial_ends_at) shows straight away.
+const ORG_COLUMNS = "id, name, plan, trial_ends_at, features, unit_system, farm_zip, farm_lat, farm_lng, crops, timezone, posting_contacts";
+
 // Round a raw oz value UP to the nearest ¼ gallon (32 oz), return result in oz.
 // Uses a 0.01 oz epsilon snap: if the value is already within 0.01 oz of a
 // ¼-gal boundary (floating-point drift from a previously back-calculated rate),
@@ -2288,7 +2292,7 @@ export default function App() {
     if (!session) return;
     // Fast path: check for active membership without claiming first (saves one RPC round-trip for existing users)
     supabase.from("org_memberships")
-      .select("org_id, role, organizations(id, name, plan, trial_ends_at, features, unit_system, farm_zip, farm_lat, farm_lng, crops, timezone, posting_contacts)")
+      .select(`org_id, role, organizations(${ORG_COLUMNS})`)
       .eq("user_id", session.user.id)
       .eq("status", "active")
       .limit(1)
@@ -2301,7 +2305,7 @@ export default function App() {
           // No active org — claim pending invites (new user or invite recipient) then re-check
           await supabase.rpc("claim_pending_invites");
           const { data: claimed } = await supabase.from("org_memberships")
-            .select("org_id, role, organizations(id, name, plan, trial_ends_at, features, unit_system, farm_zip, farm_lat, farm_lng, crops, timezone, posting_contacts)")
+            .select(`org_id, role, organizations(${ORG_COLUMNS})`)
             .eq("user_id", session.user.id)
             .eq("status", "active")
             .limit(1)
@@ -2464,6 +2468,20 @@ export default function App() {
     const { error } = await supabase.auth.signInWithPassword({ email: authEmail, password: authPassword });
     if (error) setAuthError(error.message);
     setAuthWorking(false);
+  }
+
+  // Make the farm, then read it back: the database sets its plan and 30-day trial,
+  // and without trial_ends_at the new farm would look Pro-locked until a reload.
+  async function createOrganization() {
+    setOrgWorking(true);
+    const name = newOrgName.trim();
+    const { data: orgId, error } = await supabase.rpc("create_organization", { org_name: name });
+    if (error) { alert(error.message); setOrgWorking(false); return; }
+    const { data: org } = await supabase.from("organizations").select(ORG_COLUMNS).eq("id", orgId).maybeSingle();
+    setCurrentOrg(org || { id: orgId, name, plan: "basic" });
+    setUserRole("owner");
+    setShowOrgCreate(false);
+    setOrgWorking(false);
   }
 
   async function handleSignUp() {
@@ -3868,26 +3886,14 @@ export default function App() {
             value={newOrgName}
             onChange={e => setNewOrgName(e.target.value)}
             onKeyDown={e => e.key === "Enter" && !orgWorking && newOrgName.trim() && (async () => {
-              setOrgWorking(true);
-              const { data: orgId, error } = await supabase.rpc("create_organization", { org_name: newOrgName.trim() });
-              if (error) { alert(error.message); setOrgWorking(false); return; }
-              setCurrentOrg({ id: orgId, name: newOrgName.trim(), plan: "basic" });
-              setUserRole("owner");
-              setShowOrgCreate(false);
-              setOrgWorking(false);
+              await createOrganization();
             })()}
             style={entryInput}
           />
           <button
             onClick={async () => {
               if (!newOrgName.trim() || orgWorking) return;
-              setOrgWorking(true);
-              const { data: orgId, error } = await supabase.rpc("create_organization", { org_name: newOrgName.trim() });
-              if (error) { alert(error.message); setOrgWorking(false); return; }
-              setCurrentOrg({ id: orgId, name: newOrgName.trim(), plan: "basic" });
-              setUserRole("owner");
-              setShowOrgCreate(false);
-              setOrgWorking(false);
+              await createOrganization();
             }}
             disabled={orgWorking || !newOrgName.trim()}
             style={entryBtn(orgWorking || !newOrgName.trim())}>
