@@ -49,16 +49,24 @@ function todayYMD() {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
+// The date a field on a ticket was sprayed, or null if it hasn't been (yet). This is
+// the one rule for what counts as an application: the field picker filters and the
+// TDA report / CSV both use it.
+export function sprayRecordDate(t, fs, today = todayYMD()) {
+  const record = !t.team_view || t.queue_status === "completed";
+  const date = fs?.actualTimeEnd ? (fs.actualDateEnd || t.date) : record ? t.date : null;
+  return date && date <= today ? date : null;
+}
+
 // Each (ticket, field) that has actually been sprayed, with its date.
 function sprayEvents(tickets) {
   const today = todayYMD();
   const out = [];
   for (const t of tickets) {
-    const record = !t.team_view || t.queue_status === "completed";
     for (const id of ticketFieldIds(t)) {
       const fs = (t.fieldSchedule || []).find(x => x.id === id);
-      const date = fs?.actualTimeEnd ? (fs.actualDateEnd || t.date) : record ? t.date : null;
-      if (date && date <= today) out.push({ t, id, date });
+      const date = sprayRecordDate(t, fs, today);
+      if (date) out.push({ t, id, date });
     }
   }
   return out;
