@@ -909,7 +909,7 @@ function downloadCSV(allTickets, orgName, isMetric, chemicals) {
   const url  = URL.createObjectURL(blob);
   const a    = document.createElement("a");
   a.href = url;
-  a.download = `${(orgName || "BoomLog").replace(/\s+/g,"_")}_TDA_Records_${Date.now()}.csv`;
+  a.download = `${(orgName || "BoomLog").replace(/\s+/g,"_")}_Application_Records_${Date.now()}.csv`;
   a.click();
   URL.revokeObjectURL(url);
 }
@@ -956,8 +956,24 @@ function downloadChemTemplateCSV() {
   URL.revokeObjectURL(url);
 }
 
+// The same record, with or without the Texas heading. The neutral one is for farms in any
+// state: it adds REI, and claims no state's rules, since required fields and how long to
+// keep records differ by state.
+const RECORD_REPORTS = {
+  any: {
+    title: "Pesticide Application Records", file: "Application_Records", rei: true,
+    note: "Required fields and how long to keep records vary by state. Check your state agriculture department's rules.",
+  },
+  tx: {
+    title: "TDA Pesticide Application Records", file: "TDA_Report", rei: false,
+    note: `⚠ Texas Department of Agriculture (TDA) Recordkeeping Report — Chapter 76, Texas Agriculture Code.
+    Records must be retained for <strong>2 years</strong> from date of application.`,
+  },
+};
+
 // Returns false when nothing was sprayed (in the range), so the caller can say so.
-function downloadTDAReport(allTickets, orgName, chemicals, range) {
+function downloadRecordsReport(kind, allTickets, orgName, chemicals, range) {
+  const report = RECORD_REPORTS[kind];
   const tickets = reportableTickets(allTickets, chemicals, range);
   if (!tickets.length) return false;
   const rows = tickets.flatMap(t => {
@@ -980,7 +996,8 @@ function downloadTDAReport(allTickets, orgName, chemicals, range) {
         <td>${pest}</td>
         <td>${c.name||"—"}</td>
         <td>${escHtml(c.activeIngredient)||"—"}</td>
-        <td>${c.epa||"—"}</td>
+        <td>${c.epa||"—"}</td>${report.rei ? `
+        <td>${escHtml(c.rei)||"—"}</td>` : ""}
         <td>${c.ratePerAcre||"—"} ${c.unit||""}/ac</td>
         <td><strong>${totalAmt}</strong></td>
         <td class="nowrap">${(fs.fieldWeather?.windSpeed ?? t.windSpeed) || "—"} mph ${(fs.fieldWeather?.windDir ?? t.windDir) || ""}</td>
@@ -998,7 +1015,7 @@ function downloadTDAReport(allTickets, orgName, chemicals, range) {
 <html>
 <head>
 <meta charset="UTF-8"/>
-<title>${orgName || "BoomLog"} – TDA Pesticide Application Records</title>
+<title>${orgName || "BoomLog"} – ${report.title}</title>
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
   body { font-family: Arial, sans-serif; font-size: 11px; color: #111; background: #fff; }
@@ -1027,13 +1044,12 @@ function downloadTDAReport(allTickets, orgName, chemicals, range) {
       <div class="farm-name">${orgName || ""}</div>
     </div>
     <div>
-      <div class="report-title">TDA Pesticide Application Records</div>
+      <div class="report-title">${report.title}</div>
       <div class="report-meta">Generated: ${new Date().toLocaleDateString()} · ${tickets.length} application(s)</div>
     </div>
   </div>
   <div class="tda-note">
-    ⚠ Texas Department of Agriculture (TDA) Recordkeeping Report — Chapter 76, Texas Agriculture Code.
-    Records must be retained for <strong>2 years</strong> from date of application.
+    ${report.note}
   </div>
   <table>
     <thead>
@@ -1046,7 +1062,8 @@ function downloadTDAReport(allTickets, orgName, chemicals, range) {
         <th>Target Pest</th>
         <th>Product Name</th>
         <th>Active Ingredient</th>
-        <th>EPA Reg #</th>
+        <th>EPA Reg #</th>${report.rei ? `
+        <th>REI</th>` : ""}
         <th>Rate/Acre</th>
         <th>Total Applied</th>
         <th>Wind</th>
@@ -1060,7 +1077,7 @@ function downloadTDAReport(allTickets, orgName, chemicals, range) {
     <tbody>${rows}</tbody>
   </table>
   <div class="footer">
-    <span>${orgName || "BoomLog"} · TDA Pesticide Application Records</span>
+    <span>${orgName || "BoomLog"} · ${report.title}</span>
     <span>Printed: ${new Date().toLocaleString()}</span>
   </div>
 </div>
@@ -1071,7 +1088,7 @@ function downloadTDAReport(allTickets, orgName, chemicals, range) {
   const url  = URL.createObjectURL(blob);
   const a    = document.createElement("a");
   a.href = url;
-  a.download = `${(orgName || "Farm").replace(/\s+/g,"_")}_TDA_Report_${new Date().toISOString().slice(0,10)}.html`;
+  a.download = `${(orgName || "Farm").replace(/\s+/g,"_")}_${report.file}_${new Date().toISOString().slice(0,10)}.html`;
   a.click();
   URL.revokeObjectURL(url);
 }
@@ -7869,12 +7886,12 @@ export default function App() {
 
             {acctHead("records", "Records & sharing", "Reports, Sheets export, re-entry posting")}
             {(!isMobile || acctOpen.records) && (<div style={acctColsT}>
-            {/* Reporting — the TDA report of every record is free; date ranges and CSV are Pro */}
+            {/* Reporting — either report of every record is free; date ranges and CSV are Pro */}
             <div style={acctCardT}>
               <div style={sectionTitleT}>Reports</div>
               {!isPro && (
                 <div style={{ ...noteT, marginBottom:8 }}>
-                  The TDA report of all your records is free. Date ranges and CSV export are Pro.
+                  A report of all your records is free. Date ranges and CSV export are Pro.
                 </div>
               )}
               {proLock(
@@ -7894,15 +7911,17 @@ export default function App() {
                   ...softBtnT, flex:1, padding:"13px 0", fontSize:14, color: theme.ink, opacity: tickets.length && isPro ? 1 : 0.45,
                   cursor: tickets.length && isPro ? "pointer" : "not-allowed",
                 }}>{isPro ? "CSV" : "🔒 CSV"}</button>
-                <button onClick={() => {
+                {[["any", "Application records"], ["tx", "TDA (Texas)"]].map(([kind, label]) => (
+                <button key={kind} onClick={() => {
                   // Free: every record. Pro: the chosen date range, by each field's own date.
                   const range = isPro ? { from: tdaFrom, to: tdaTo } : {};
-                  if (downloadTDAReport(tickets, currentOrg?.name, chemicals, range) === false)
+                  if (downloadRecordsReport(kind, tickets, currentOrg?.name, chemicals, range) === false)
                     alert(isPro && (tdaFrom || tdaTo) ? "No sprayed fields in the selected date range." : "No sprayed fields to report yet.");
                 }} disabled={!tickets.length} style={{
-                  ...softBtnT, flex:1, padding:"13px 0", fontSize:14, background: tickets.length ? theme.header : theme.fill,
+                  ...softBtnT, flex:1.6, padding:"13px 6px", fontSize:14, background: tickets.length ? theme.header : theme.fill,
                   color: tickets.length ? "#fff" : theme.mut, cursor: tickets.length ? "pointer" : "default",
-                }}>TDA Report</button>
+                }}>{label}</button>
+                ))}
               </div>
             </div>
 
