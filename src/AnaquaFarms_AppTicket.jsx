@@ -140,6 +140,10 @@ const FORM_LABELS  = {
 // ── Helpers ────────────────────────────────────────────────────────────────────
 const OZ_PER_GAL = 128;
 
+// Shortest password the app accepts, at sign-up and when changing it. If the
+// Supabase dashboard minimum is raised, raise this to match.
+const MIN_PASSWORD = 6;
+
 // Round a raw oz value UP to the nearest ¼ gallon (32 oz), return result in oz.
 // Uses a 0.01 oz epsilon snap: if the value is already within 0.01 oz of a
 // ¼-gal boundary (floating-point drift from a previously back-calculated rate),
@@ -2467,6 +2471,7 @@ export default function App() {
   }
 
   async function handleSignUp() {
+    if (authPassword.length < MIN_PASSWORD) { setAuthError(`Use at least ${MIN_PASSWORD} characters for your password.`); return; }
     setAuthWorking(true); setAuthError("");
     // emailRedirectTo pins the confirmation link to boomlog.app. Supabase only
     // honours it if the URL is on the project's redirect allow-list; otherwise it
@@ -2492,7 +2497,7 @@ export default function App() {
   }
 
   async function handleSetNewPassword() {
-    if (newPassword.length < 6) { setAuthError("Use at least 6 characters."); return; }
+    if (newPassword.length < MIN_PASSWORD) { setAuthError(`Use at least ${MIN_PASSWORD} characters.`); return; }
     if (newPassword !== newPassword2) { setAuthError("The two passwords don't match."); return; }
     setAuthWorking(true); setAuthError("");
     const { error } = await supabase.auth.updateUser({ password: newPassword });
@@ -3821,7 +3826,14 @@ export default function App() {
             style={entryInput} />
           <input type="password" placeholder="Password" value={authPassword} onChange={e=>setAuthPassword(e.target.value)}
             onKeyDown={e => e.key==="Enter" && (authView==="login" ? handleSignIn() : handleSignUp())}
+            autoComplete={authView==="login" ? "current-password" : "new-password"}
+            aria-describedby={authView==="login" ? undefined : "signup-pw-rule"}
             style={entryInput} />
+          {authView !== "login" && (
+            <div id="signup-pw-rule" style={{ fontSize: isMobile ? 13 : 12.5, color: theme.mut, marginTop: -4 }}>
+              At least {MIN_PASSWORD} characters.
+            </div>
+          )}
           {authError && (
             <div style={{ fontSize: isMobile ? 13 : 12.5, color: authError.includes("Check your email") ? (theme.onGreen) : theme.red, lineHeight:1.5 }}>
               {authError}
