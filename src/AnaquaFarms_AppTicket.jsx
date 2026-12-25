@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect, useLayoutEffect, useCallback } from "react";
 import { supabase, SUPABASE_URL } from "./supabaseClient";
-import { fmtAcres, fmtAcresShort, fmtTankVol, fmtGpa, areaLabel, tankLabel, sprayRateLabel, windSpeedLabel, tempLabel, AC_TO_HA, GAL_TO_L, LB_TO_KG } from "./utils/units";
+import { fmtAcres, fmtAcresShort, fmtTankVol, fmtGpa, areaLabel, tankLabel, sprayRateLabel, windSpeedLabel, tempLabel, AC_TO_HA } from "./utils/units";
 import { csvCell } from "./utils/csv";
 import FieldMapPicker from "./FieldMapPicker";
 import FieldFilter from "./FieldFilter";
@@ -12,7 +12,8 @@ import { AcresInput, AcresEditedTag } from "./FieldAcres";
 import { acresEditMark } from "./acresEdit.js";
 import { sharedBoundaryIndex } from "./utils/sharedBoundary";
 import { EMPTY_FIELD_FILTERS, makeFieldFilter, countFieldFilters, lastSprayedByField, sprayedDaysAgo, lastProductByField, daysAgo } from "./fieldFilters";
-import { calcGpa, calcTotals, rateFromGalPerTank, lastLoadAmountRaw } from "./utils/mixMath";
+import { calcGpa, calcTotals, lastLoadAmountRaw } from "./utils/mixMath";
+import { TO_GAL, TO_LB, unitKey, withRateUnit, rateUnitOptions, rateUnitLabel, convertRate, rateFromTankAmount } from "./utils/rateUnits";
 import FieldImport from "./FieldImport";
 import CropYears from "./CropYears";
 import { cropYearIndex, loadFieldCrops } from "./cropYearData.js";
@@ -247,19 +248,10 @@ function chemContainerIsLb(chem) {
 function fmtContainerCount(totalRaw, chem) {
   const cs = parseFloat(chem?.containerSize);
   if (!cs || !totalRaw || isNaN(totalRaw) || totalRaw <= 0) return null;
-  const unitNorm = (chem.unit || "oz").toLowerCase().replace(/\s+/g, "");
-  const isLbContainer = chemContainerIsLb(chem);
-  let count;
-  if (isLbContainer) {
-    // totalRaw is oz (weight) for "oz"/"dryoz" units, or lb for "lb" units
-    if (unitNorm === "lb" || unitNorm === "lbs") {
-      count = totalRaw / cs;
-    } else {
-      count = totalRaw / (cs * 16); // oz ÷ (lb * 16 oz/lb)
-    }
-  } else {
-    count = totalRaw / (cs * OZ_PER_GAL); // fl oz ÷ (gal * 128 fl oz/gal)
-  }
+  // Amount in the chem's unit → lb or gal, the basis the container size is in.
+  const factor = (chemContainerIsLb(chem) ? TO_LB : TO_GAL)[unitKey(chem.unit)];
+  if (!factor) return null;
+  const count = (totalRaw * factor) / cs;
   return `${parseFloat(count.toFixed(2))} containers`;
 }
 
@@ -271,25 +263,12 @@ function parsePrice(v) {
   return isFinite(n) && n >= 0 ? n : null;
 }
 
-// Unit spellings seen in libraries and tickets: "dry oz", "oz (dry)", "fl oz"…
-function costUnitKey(unit) {
-  const u = (unit || "oz").toLowerCase().replace(/[\s()._-]+/g, "");
-  if (u === "dryoz" || u === "ozdry") return "dryoz";
-  if (u === "floz" || u === "ozfl" || u === "ozliquid" || u === "liquidoz") return "oz";
-  if (u === "lbs") return "lb";
-  return u;
-}
-
 function priceIsPerLb(chem) {
-  const u = costUnitKey(chem?.unit);
+  const u = unitKey(chem?.unit);
   if (["lb", "lbs", "dryoz", "g", "kg"].includes(u)) return true;
   if (["gal", "pt", "qt", "l", "ml"].includes(u)) return false;
   return chemContainerIsLb(chem); // bare "oz" means weight oz on a dry formulation
 }
-
-// Rate units → gal (liquid basis) or lb (dry basis).
-const TO_GAL = { oz: 1 / OZ_PER_GAL, gal: 1, pt: 1 / 8, qt: 1 / 4, l: 1 / GAL_TO_L, ml: 1 / (GAL_TO_L * 1000) };
-const TO_LB  = { oz: 1 / 16, dryoz: 1 / 16, lb: 1, g: 1 / (LB_TO_KG * 1000), kg: 1 / LB_TO_KG };
 
 // $/ac for one product at a rate in `unit`, or null when it can't be priced.
 function chemCostPerAcre(ratePerAcre, unit, libChem) {
@@ -297,7 +276,7 @@ function chemCostPerAcre(ratePerAcre, unit, libChem) {
   const rate  = parseFloat(ratePerAcre);
   if (price == null || !(rate > 0)) return null;
   const chem = { ...libChem, unit: unit || libChem.unit };
-  const u = costUnitKey(chem.unit);
+  const u = unitKey(chem.unit);
   const factor = (priceIsPerLb(chem) ? TO_LB : TO_GAL)[u];
   return factor ? rate * factor * price : null;
 }
@@ -309,7 +288,7 @@ function priceToBasis(rawPrice, priceUnit, chem) {
   const price = parsePrice(rawPrice);
   if (price == null) return null;
   if (!priceUnit) return price;
-  const factor = (priceIsPerLb(chem) ? TO_LB : TO_GAL)[costUnitKey(priceUnit)];
+  const factor = (priceIsPerLb(chem) ? TO_LB : TO_GAL)[unitKey(priceUnit)];
   return factor ? +(price / factor).toFixed(4) : undefined;
 }
 
@@ -332,8 +311,8 @@ function fmtTankAmount(rawValue, unit) {
   if (u === "dryoz")   return fmtDryOzAsLbOz(v) || "—";
   if (u === "gal")     return `${v % 1 === 0 ? v : v.toFixed(2)} gal`;
   if (u === "lb" || u === "lbs") return `${Math.round(v * 10)/10} lb`;
-  if (u === "pt")  return `${Math.round(v * 10)/10} pt`;
-  if (u === "qt")  return `${Math.round(v * 10)/10} qt`;
+  // Nobody measures a tankful in pints: show gal + oz, like an oz rate.
+  if (u === "pt" || u === "qt") return fmtOzAsTankMeasure(v * TO_GAL[u] * OZ_PER_GAL) || "—";
   return `${Math.round(v * 10)/10} ${unit}`;
 }
 
@@ -384,7 +363,7 @@ function resolveChemRow(r, chem, acreLoadsRaw, form, totalAcres) {
   const isDryOzUnit = unitNorm === "dryoz";
   let effRate = r.ratePerAcre;
   if (r.inputMode === "galtank" && r.galPerTank) {
-    effRate = rateFromGalPerTank(r.galPerTank, acreLoadsRaw, chemContainerIsLb(chem));
+    effRate = rateFromTankAmount(r.galPerTank, acreLoadsRaw, chem.unit, chemContainerIsLb(chem));
   }
   const roundQtr = !!(r.roundQtrGal && isOzUnit);
   if (roundQtr && acreLoadsRaw > 0) {
@@ -412,7 +391,7 @@ function printTicket(form, chemicals, totalAcres, fieldSchedule, orgName, isMetr
   // Build resolved chem data once
   const chemRows = (form.chemRows || []).filter(r => r.chemId && (r.ratePerAcre || (r.inputMode === "galtank" && r.galPerTank)));
   const resolvedChems = chemRows.map(r => {
-    const chem = chemicals.find(c => c.id === r.chemId);
+    const chem = withRateUnit(chemicals.find(c => c.id === r.chemId), r);
     if (!chem) return null;
     const { effRate, isOzUnit, isDryOzUnit, roundQtr, calc } = resolveChemRow(r, chem, acreLoadsRaw, form, totalAcres);
     const fmtFull = (oz) => roundQtr && isOzUnit ? (fmtOzAsDecimalGal(oz) || "—") : fmtTankAmount(oz, chem.unit);
@@ -1214,8 +1193,9 @@ function ChemicalRow({ chem, chemicals, tankSize, galPerAcre, totalAcres, onChan
     green:"#2a5c0f", onGreen:"#2a5c0f", tintGreen:"#e6f5d0", fill:"#f1f4ee",
     blue:"#1a6a8a", tintBlue:"#e8f4ff", input:"#fff", amber:"#7a3a9a", tintAmber:"#f5eeff",
   };
-  const selected    = chemicals.find(c => c.id === chem.chemId);
-  const baseUnit    = selected?.unit || "oz";          // library unit
+  const libChem     = chemicals.find(c => c.id === chem.chemId);
+  const selected    = withRateUnit(libChem, chem);     // in this row's rate unit
+  const baseUnit    = selected?.unit || "oz";          // the unit the rate is entered and saved in
   const inputMode   = chem.inputMode || "rate";        // "rate" | "galtank"
   const roundQtr    = !!chem.roundQtrGal;              // ¼ gal rounding toggle
   const unitNorm    = (baseUnit||"oz").toLowerCase().replace(/\s+/g,"");
@@ -1226,10 +1206,29 @@ function ChemicalRow({ chem, chemicals, tankSize, galPerAcre, totalAcres, onChan
 
   const isDryUnit = chemContainerIsLb(selected);
 
+  // Label units for the rate. Switching keeps the dose and changes how it's written.
+  const byWeight  = !!libChem && priceIsPerLb(libChem);
+  const libUnit   = libChem?.unit || "oz";
+  const unitOpts  = rateUnitOptions(libUnit, byWeight);
+  const pickUnit  = (to) => {
+    onChange("ratePerAcre", convertRate(chem.ratePerAcre, baseUnit, to, byWeight));
+    if (byWeight) onChange("galPerTank", convertRate(chem.galPerTank, baseUnit, to, byWeight));
+    onChange("rateUnit", to);
+  };
+  const unitPicker = unitOpts.length > 1 ? (
+    <select value={baseUnit} onChange={e => pickUnit(e.target.value)} aria-label={`Rate unit for ${selected?.name || "chemical"}`}
+      style={{ border:`1.5px solid ${t_.inputLine}`, borderRadius:9, padding: isMobile ? "8px 6px" : "7px 6px", fontSize: isMobile ? 16 : 13,
+        fontWeight:700, color: t_.ink2, background: t_.input, fontFamily:"inherit" }}>
+      {(unitOpts.includes(baseUnit) ? unitOpts : [...unitOpts, baseUnit]).map(u => <option key={u} value={u}>{rateUnitLabel(u, byWeight)}/ac</option>)}
+    </select>
+  ) : <span style={{ fontSize:12, color: t_.mut, fontWeight:600 }}>{baseUnit}/ac</span>;
+  const stockHint = inputMode === "rate" && baseUnit !== libUnit && parseFloat(chem.ratePerAcre) > 0
+    ? `= ${convertRate(chem.ratePerAcre, baseUnit, libUnit, byWeight)} ${libUnit}/ac` : null;
+
   // Effective rate/acre — either entered directly or back-calculated from amt/tank
   let effectiveRate = chem.ratePerAcre;
   if (inputMode === "galtank" && chem.galPerTank) {
-    effectiveRate = rateFromGalPerTank(chem.galPerTank, acreLoadsRaw, isDryUnit);
+    effectiveRate = rateFromTankAmount(chem.galPerTank, acreLoadsRaw, baseUnit, isDryUnit);
   }
 
   // The amount per tank is for a full tank; the rate it gives is the one saved and
@@ -1307,7 +1306,7 @@ function ChemicalRow({ chem, chemicals, tankSize, galPerAcre, totalAcres, onChan
               <input value={chem.ratePerAcre} onChange={e => onChange("ratePerAcre", e.target.value)}
                 style={{ width:70, border:`1.5px solid ${t_.inputLine}`, borderRadius:9, padding:8, fontSize:16, fontWeight:700, color: t_.ink, background: t_.input, textAlign:"center", fontFamily:"'Space Grotesk',monospace" }}
                 placeholder="0" type="number" min="0" step="0.1"/>
-              <span style={{ fontSize:12, color: t_.mut, fontWeight:600 }}>{baseUnit}/ac</span>
+              {unitPicker}
             </div>
           ) : (
             <div style={{ display:"flex", alignItems:"center", gap:6 }}>
@@ -1323,8 +1322,9 @@ function ChemicalRow({ chem, chemicals, tankSize, galPerAcre, totalAcres, onChan
           </div>
         </div>
         {inputMode === "galtank" && galtankLabelRate && (
-          <div style={{ fontSize:10.5, color: t_.mut, marginTop:4 }}>= {parseFloat(galtankLabelRate).toFixed(2)} {baseUnit}/ac</div>
+          <div style={{ fontSize:10.5, color: t_.mut, marginTop:4 }}>= {parseFloat(galtankLabelRate).toFixed(2)} {rateUnitLabel(baseUnit, byWeight)}/ac</div>
         )}
+        {stockHint && <div style={{ fontSize:10.5, color: t_.mut, marginTop:4 }}>{stockHint}</div>}
 
         {(isOzUnit || containerLabel) && (
           <div style={{ display:"flex", alignItems:"center", gap:8, marginTop:9, flexWrap:"wrap" }}>
@@ -1391,9 +1391,10 @@ function ChemicalRow({ chem, chemicals, tankSize, galPerAcre, totalAcres, onChan
                 placeholder="0" type="number" min="0" step="0.01"/>
             )}
             <div>
-              <div style={{ fontSize:12, color: t_.ink2, fontWeight:600 }}>{inputMode === "rate" ? `${baseUnit}/ac` : galtankLabel}</div>
+              {inputMode === "rate" ? unitPicker : <div style={{ fontSize:12, color: t_.ink2, fontWeight:600 }}>{galtankLabel}</div>}
+              {stockHint && <div style={{ fontSize:10.5, color: t_.mut }}>{stockHint}</div>}
               {inputMode === "galtank" && galtankLabelRate && (
-                <div style={{ fontSize:10.5, color: t_.mut }}>= {parseFloat(galtankLabelRate).toFixed(2)} {baseUnit}/ac</div>
+                <div style={{ fontSize:10.5, color: t_.mut }}>= {parseFloat(galtankLabelRate).toFixed(2)} {rateUnitLabel(baseUnit, byWeight)}/ac</div>
               )}
             </div>
           </div>
@@ -2789,9 +2790,19 @@ export default function App() {
     }
   };
 
+  // The newest ticket row that gave this product a rate (tickets are newest first).
+  // Its unit is the one saved on that ticket, in case the library unit has changed since.
+  const lastRateRow = (chemId) => {
+    const name = chemicals.find(c => c.id === chemId)?.name;
+    for (const tk of tickets) {
+      const row = (tk.chem_rows || tk.chemRows || []).find(r => r.chemId === chemId && r.ratePerAcre);
+      if (row) return { ...row, rateUnit: row.rateUnit || (tk.chemicals || []).find(c => c.name === name)?.unit };
+    }
+    return null;
+  };
   const addChemRow    = (chemId) => {
     // Newest on top, so the row just added sits right under the picker.
-    setForm(f => ({ ...f, chemRows: [{ id: crypto.randomUUID(), chemId: chemId||'', ratePerAcre: "", inputMode:"rate", galPerTank:"" }, ...f.chemRows] }));
+    setForm(f => ({ ...f, chemRows: [{ id: crypto.randomUUID(), chemId: chemId||'', ratePerAcre: "", inputMode:"rate", galPerTank:"", rateUnit: lastRateRow(chemId)?.rateUnit }, ...f.chemRows] }));
   };
   const removeChemRow = (id)       => setForm(f => ({ ...f, chemRows: f.chemRows.filter(r => r.id !== id) }));
   const updateChemRow = (id, k, v) => setForm(f => ({ ...f, chemRows: f.chemRows.map(r => r.id===id ? {...r,[k]:v} : r) }));
@@ -2903,7 +2914,7 @@ export default function App() {
     const chemDetails = form.chemRows
       .filter(r => r.chemId && (r.ratePerAcre || (r.inputMode === "galtank" && r.galPerTank)))
       .map(r => {
-        const c = chemicals.find(x => x.id === r.chemId);
+        const c = withRateUnit(chemicals.find(x => x.id === r.chemId), r);
         if (!c) return null;
         const { effRate, isOzUnit, roundQtr, calc } = resolveChemRow(r, c, acreLoadsRaw, form, totalAcres);
         const fmtFull    = (oz) => roundQtr && isOzUnit ? (fmtOzAsDecimalGal(oz) || "—") : fmtTankAmount(oz, c.unit);
@@ -5078,7 +5089,7 @@ export default function App() {
                 {!isViewer && (() => {
                   const { acreLoadsRaw } = calcTotals({ ...form, totalAcres });
                   const items = form.chemRows.map(r => {
-                    const chem = chemicals.find(c => c.id === r.chemId);
+                    const chem = withRateUnit(chemicals.find(c => c.id === r.chemId), r);
                     return chem && { name: chem.name, unit: chem.unit, ratePerAcre: resolveChemRow(r, chem, acreLoadsRaw, form, totalAcres).effRate };
                   }).filter(Boolean);
                   return <CostButton theme={theme} lines={costLines(items, chemicals)} acresPerLoad={acreLoadsRaw} totalAcres={totalAcres} isMetric={isMetric} />;
@@ -5269,14 +5280,9 @@ export default function App() {
                       const canAdd = !!libChem && !alreadyAdded;
 
                       // Find last used rate for this chemical from ticket history (tickets sorted newest-first)
-                      const lastUsedRate = libChem ? (() => {
-                        for (const tk of tickets) {
-                          const rows = tk.chem_rows || tk.chemRows || [];
-                          const row = rows.find(r => r.chemId === libChem.id && r.ratePerAcre);
-                          if (row) return row.ratePerAcre;
-                        }
-                        return "";
-                      })() : "";
+                      const lastRow = libChem ? lastRateRow(libChem.id) : null;
+                      const lastUsedRate = lastRow?.ratePerAcre || "";
+                      const lastUsedUnit = lastRow?.rateUnit || libChem?.unit;
 
                       const handleAdd = () => {
                         if (!canAdd) return;
@@ -5284,6 +5290,7 @@ export default function App() {
                           id: crypto.randomUUID(),
                           chemId: libChem.id,
                           ratePerAcre: lastUsedRate,
+                          rateUnit: lastRow?.rateUnit,
                           inputMode: "rate",
                           galPerTank: "",
                         }, ...f.chemRows]}));
@@ -5299,7 +5306,7 @@ export default function App() {
                               title={
                                 alreadyAdded ? "Already added" :
                                 !libChem ? `"${a.name}" not found in your chemical library — add it to Chems first` :
-                                `Click to add ${libChem.name}${lastUsedRate ? ` @ ${lastUsedRate} ${libChem.unit}/ac` : ""}`
+                                `Click to add ${libChem.name}${lastUsedRate ? ` @ ${lastUsedRate} ${lastUsedUnit}/ac` : ""}`
                               }
                               style={{
                                 padding:"5px 11px", borderRadius: lastUsedRate ? "9px 0 0 9px" : 9,
@@ -5318,7 +5325,7 @@ export default function App() {
                               <button
                                 onClick={handleAdd}
                                 disabled={!canAdd}
-                                title={canAdd ? `Last used rate: ${lastUsedRate} ${libChem.unit}/ac` : ""}
+                                title={canAdd ? `Last used rate: ${lastUsedRate} ${lastUsedUnit}/ac` : ""}
                                 style={{
                                   padding:"5px 9px", borderRadius:"0 9px 9px 0",
                                   border:`1.5px solid ${theme.line}`, borderLeft:"none",
@@ -5327,7 +5334,7 @@ export default function App() {
                                   background: theme.card, color: theme.ink2,
                                   whiteSpace:"nowrap",
                                 }}
-                              >{lastUsedRate} {libChem.unit}/ac</button>
+                              >{lastUsedRate} {lastUsedUnit}/ac</button>
                             )}
                           </div>
                           <div style={{ fontSize:11, color: theme.ink2, marginTop:3, marginLeft:2 }}>
@@ -5833,6 +5840,7 @@ export default function App() {
                               id: crypto.randomUUID(),
                               chemId: chemicals.find(x => x.name === c.name)?.id || "",
                               ratePerAcre: c.ratePerAcre,
+                              rateUnit: c.unit || undefined, // the saved rate is in the saved unit
                               inputMode: c.inputMode || "rate",
                               galPerTank: c.galPerTank || "",
                               roundQtrGal: c.roundQtrGal || false,
@@ -5869,6 +5877,7 @@ export default function App() {
                               id: crypto.randomUUID(),
                               chemId: chemicals.find(x=>x.name===c.name)?.id || "",
                               ratePerAcre: c.ratePerAcre,
+                              rateUnit: c.unit || undefined, // the saved rate is in the saved unit
                               inputMode: c.inputMode || "rate",
                               galPerTank: c.galPerTank || "",
                               roundQtrGal: c.roundQtrGal || false,
