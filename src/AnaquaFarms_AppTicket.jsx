@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect, useLayoutEffect, useCallback } from
 import { supabase, SUPABASE_URL } from "./supabaseClient";
 import { fmtAcres, fmtAcresShort, fmtTankVol, fmtGpa, areaLabel, tankLabel, sprayRateLabel, windSpeedLabel, tempLabel, AC_TO_HA, GAL_TO_L, LB_TO_KG } from "./utils/units";
 import { csvCell } from "./utils/csv";
+import { fmtOzAsTankMeasure, fmtDryOzAsLbOz, fmtOzAsDecimalGal } from "./utils/tankMeasure";
 import FieldMapPicker from "./FieldMapPicker";
 import FieldFilter from "./FieldFilter";
 import { AttachmentPicker, AttachmentStrip } from "./Attachments";
@@ -151,19 +152,6 @@ function roundToQtrGal(oz) {
   return Math.ceil(oz / QTR) * QTR;
 }
 
-// Format oz as fractional gallons (e.g. 37½ gal, 8¼ gal)
-function fmtOzAsDecimalGal(totalOz) {
-  if (!totalOz || isNaN(totalOz) || totalOz <= 0) return null;
-  const gals = totalOz / OZ_PER_GAL;
-  // Snap to nearest ¼ gal
-  const rounded = Math.round(gals * 4) / 4;
-  const whole = Math.floor(rounded);
-  const frac  = Math.round((rounded - whole) * 4); // 0,1,2,3 → 0,¼,½,¾
-  const fracStr = ["", "¼", "½", "¾"][frac] || "";
-  if (whole === 0) return `${fracStr} gal`;
-  return fracStr ? `${whole}${fracStr} gal` : `${whole} gal`;
-}
-
 // Verified label data sent with every AI request so the model never guesses active ingredients
 function chemForAI(c) {
   return { name: c.name, epa: c.epa || "", activeIngredient: c.activeIngredient || "", formType: c.formType || "" };
@@ -206,26 +194,6 @@ function calcTotals({ tankSize, galPerAcre, targetZone, targetZonePct, totalAcre
     partialLoads:       (fullLoads > 0 && partialAcres > 0.01) ? 1 : 0,
     partialPerTankRaw,
   };
-}
-
-// Format oz total as "X gal Y oz" breakdown
-function fmtOzAsTankMeasure(totalOz) {
-  if (!totalOz || isNaN(totalOz) || totalOz <= 0) return null;
-  const gals = Math.floor(totalOz / OZ_PER_GAL);
-  const oz   = Math.round(totalOz % OZ_PER_GAL);
-  if (gals === 0) return `${oz} oz`;
-  if (oz === 0)   return `${gals} gal`;
-  return `${gals} gal ${oz} oz`;
-}
-
-// Format dry-oz value as "X lb Y oz" (16 dry oz = 1 lb)
-function fmtDryOzAsLbOz(totalDryOz) {
-  if (!totalDryOz || isNaN(totalDryOz) || totalDryOz <= 0) return null;
-  const lbs = Math.floor(totalDryOz / 16);
-  const oz  = Math.round(totalDryOz % 16);
-  if (lbs === 0) return `${oz} dry oz`;
-  if (oz  === 0) return `${lbs} lb`;
-  return `${lbs} lb ${oz} oz`;
 }
 
 // Format oz as 2.5-gal jug count (e.g. "3.6 jugs") — legacy per-row checkbox
