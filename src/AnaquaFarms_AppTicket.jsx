@@ -4762,6 +4762,7 @@ export default function App() {
                         value={fieldSearch}
                         onChange={e => { setFieldSearch(e.target.value); setShowDrop(true); }}
                         onFocus={() => setShowDrop(true)}
+                        onKeyDown={e => { if (e.key === "Escape") { setShowDrop(false); e.currentTarget.blur(); } }}
                         placeholder={fieldFilterOn ? "Search filtered fields…" : form.selectedFields.length ? "Add more fields…" : "Search or select fields…"}
                         style={{ border:"none", background:"transparent", outline:"none", fontSize: isMobile ? 16 : 14, flex:1, minWidth:140, WebkitAppearance:"none", color: theme.ink, fontFamily:"inherit" }}
                       />
@@ -4774,6 +4775,16 @@ export default function App() {
                         background: theme.card, border:`1px solid ${theme.line}`, borderRadius:12,
                         boxShadow:"0 10px 28px -8px rgba(0,0,0,0.25)", maxHeight: isMobile ? 260 : 300, overflowY:"auto", marginTop:4
                       }}>
+                        {/* The list stays open so several fields can be picked in a row; Done closes it. */}
+                        <div style={{ position:"sticky", top:0, zIndex:1, display:"flex", alignItems:"center", justifyContent:"space-between", gap:8,
+                          padding: isMobile ? "8px 10px 8px 13px" : "6px 8px 6px 13px", background: theme.card, borderBottom:`1px solid ${theme.divider}` }}>
+                          <span style={{ fontSize:12, color: theme.mut, fontWeight:600 }}>
+                            {form.selectedFields.length ? `${form.selectedFields.length} selected` : "Tap fields to add them"}
+                          </span>
+                          <button type="button" onClick={() => setShowDrop(false)}
+                            style={{ border:"none", borderRadius:8, background: theme.green, color:"#fff", fontWeight:800, fontSize: isMobile ? 14 : 13,
+                              padding: isMobile ? "8px 16px" : "5px 14px", cursor:"pointer", fontFamily:"inherit" }}>Done</button>
+                        </div>
                         {addAllFields.length > 1 && (
                           <div onClick={() => { addFields(addAllFields); setShowDrop(false); }}
                             style={{ padding: isMobile ? "12px 13px" : "9px 13px", cursor:"pointer", fontSize: isMobile ? 14 : 13.5, fontWeight:700, color: theme.onGreen, background: theme.tintGreen, borderBottom:`1px solid ${theme.divider}` }}
