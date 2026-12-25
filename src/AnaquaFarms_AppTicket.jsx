@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect, useLayoutEffect, useCallback } from "react";
 import { supabase, SUPABASE_URL } from "./supabaseClient";
-import { fmtAcres, fmtAcresShort, fmtTankVol, fmtGpa, areaLabel, tankLabel, sprayRateLabel, windSpeedLabel, tempLabel, AC_TO_HA, GAL_TO_L, LB_TO_KG } from "./utils/units";
+import { fmtAcres, fmtAcresShort, fmtTankVol, fmtGpa, areaLabel, tankLabel, sprayRateLabel, windSpeedLabel, tempLabel, AC_TO_HA, GAL_TO_L, LB_TO_KG, windToStored, windToDisplay, tempToStored, tempToDisplay } from "./utils/units";
 import { csvCell } from "./utils/csv";
 import FieldMapPicker from "./FieldMapPicker";
 import FieldFilter from "./FieldFilter";
@@ -3157,6 +3157,18 @@ export default function App() {
     if (error) console.error("Failed to save actual time:", error);
   };
 
+  // Several weather values for one field in a single update, so saving one can't
+  // overwrite another from a stale copy of the schedule.
+  const saveFieldWeather = async (ticket, fieldIdx, patch) => {
+    const updatedSchedule = (ticket.fieldSchedule || []).map((fs, i) =>
+      i === fieldIdx ? { ...fs, fieldWeather: { ...(fs.fieldWeather || {}), ...patch } } : fs);
+    setTickets(prev => prev.map(t => t.id === ticket.id ? { ...t, fieldSchedule: updatedSchedule } : t));
+    const { error } = await supabase.from("tickets")
+      .update({ field_schedule: updatedSchedule })
+      .eq("id", ticket.id);
+    if (error) console.error("Failed to save field weather:", error);
+  };
+
   const saveFieldSchedule = async (ticketId, updatedSchedule) => {
     // Auto-transition queue_status based on schedule state
     const ticket = tickets.find(t => t.id === ticketId);
@@ -5734,26 +5746,34 @@ export default function App() {
                               onKeyDown={e => { if (e.key==="Enter") { saveActualTime(t, i, "actualDateEnd", e.target.value); setEditingActualTime(null); } else if (e.key==="Escape") setEditingActualTime(null); }}
                             />
                           );
+                          // Speed and direction are one editor: it saves both, once, when focus
+                          // leaves the pair (or on Enter). Escape closes it without saving.
+                          const commitWind = (wrap) => {
+                            const speed = wrap.querySelector("input")?.value;
+                            const dir = wrap.querySelector("select")?.value;
+                            saveFieldWeather(t, i, { windSpeed: windToStored(speed, isMetric), windDir: dir || null });
+                            setEditingActualTime(null);
+                          };
                           const windEditor = (
-                            <div style={{ display:"flex", gap:3, justifyContent: isMobile ? "flex-start" : "flex-end" }}>
-                              <input type="number" autoFocus defaultValue={w.windSpeed??""} min="0"
+                            <div style={{ display:"flex", gap:3, justifyContent: isMobile ? "flex-start" : "flex-end" }}
+                              onBlur={e => { if (e.currentTarget.dataset.cancel || e.currentTarget.contains(e.relatedTarget)) return; commitWind(e.currentTarget); }}
+                              onKeyDown={e => { if (e.key==="Enter") { e.preventDefault(); commitWind(e.currentTarget); } else if (e.key==="Escape") { e.currentTarget.dataset.cancel = "1"; setEditingActualTime(null); } }}>
+                              <input type="number" autoFocus defaultValue={windToDisplay(w.windSpeed, isMetric)} min="0"
+                                aria-label={`Wind speed (${windSpeedLabel(isMetric)})`}
                                 style={isMobile ? { ...inp, padding:"4px 6px", fontSize:16, width:64 } : { ...inp, padding:"3px 6px", fontSize:13, width:56 }}
-                                onBlur={e => { saveActualTime(t, i, "fieldWeather.windSpeed", e.target.value !== "" ? parseFloat(e.target.value) : null); setEditingActualTime(null); }}
-                                onKeyDown={e => { if (e.key==="Enter") { saveActualTime(t, i, "fieldWeather.windSpeed", e.target.value !== "" ? parseFloat(e.target.value) : null); setEditingActualTime(null); } else if (e.key==="Escape") setEditingActualTime(null); }}
                               />
-                              <select defaultValue={w.windDir||""}
-                                style={isMobile ? { ...inp, padding:"4px 4px", fontSize:16, width:72 } : { ...inp, padding:"3px 4px", fontSize:13, width:62 }}
-                                onChange={e => saveActualTime(t, i, "fieldWeather.windDir", e.target.value || null)}>
+                              <select defaultValue={w.windDir||""} aria-label="Wind direction"
+                                style={isMobile ? { ...inp, padding:"4px 4px", fontSize:16, width:72 } : { ...inp, padding:"3px 4px", fontSize:13, width:62 }}>
                                 <option value="">—</option>
                                 {WIND_DIRS.map(d => <option key={d}>{d}</option>)}
                               </select>
                             </div>
                           );
                           const tempEditor = (
-                            <input type="number" autoFocus defaultValue={w.airTemp??""} min="0"
+                            <input type="number" autoFocus defaultValue={tempToDisplay(w.airTemp, isMetric)}
                               style={isMobile ? { ...inp, padding:"4px 6px", fontSize:16, width:72 } : { ...inp, padding:"3px 6px", fontSize:13, width:62 }}
-                              onBlur={e => { saveActualTime(t, i, "fieldWeather.airTemp", e.target.value !== "" ? parseFloat(e.target.value) : null); setEditingActualTime(null); }}
-                              onKeyDown={e => { if (e.key==="Enter") { saveActualTime(t, i, "fieldWeather.airTemp", e.target.value !== "" ? parseFloat(e.target.value) : null); setEditingActualTime(null); } else if (e.key==="Escape") setEditingActualTime(null); }}
+                              onBlur={e => { if (e.target.dataset.cancel) return; saveActualTime(t, i, "fieldWeather.airTemp", tempToStored(e.target.value, isMetric)); setEditingActualTime(null); }}
+                              onKeyDown={e => { if (e.key==="Enter") { saveActualTime(t, i, "fieldWeather.airTemp", tempToStored(e.target.value, isMetric)); setEditingActualTime(null); } else if (e.key==="Escape") { e.target.dataset.cancel = "1"; setEditingActualTime(null); } }}
                             />
                           );
 
