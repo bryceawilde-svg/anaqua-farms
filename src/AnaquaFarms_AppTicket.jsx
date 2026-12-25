@@ -12,6 +12,7 @@ import { AcresInput, AcresEditedTag } from "./FieldAcres";
 import { acresEditMark } from "./acresEdit.js";
 import { sharedBoundaryIndex } from "./utils/sharedBoundary";
 import { EMPTY_FIELD_FILTERS, makeFieldFilter, countFieldFilters, lastSprayedByField, sprayedDaysAgo, lastProductByField, daysAgo } from "./fieldFilters";
+import { calcGpa, calcTotals, rateFromGalPerTank, lastLoadAmountRaw } from "./utils/mixMath";
 import FieldImport from "./FieldImport";
 import CropYears from "./CropYears";
 import { cropYearIndex, loadFieldCrops } from "./cropYearData.js";
@@ -171,45 +172,6 @@ function fmtOzAsDecimalGal(totalOz) {
 // Verified label data sent with every AI request so the model never guesses active ingredients
 function chemForAI(c) {
   return { name: c.name, epa: c.epa || "", activeIngredient: c.activeIngredient || "", formType: c.formType || "" };
-}
-
-// Spot sprayers only cover part of each acre. The broadcast gal/acre stays on the
-// ticket for the operator; every tank and load calculation uses the reduced rate.
-function calcGpa({ galPerAcre, targetZone, targetZonePct }) {
-  const gpa = parseFloat(galPerAcre)    || 0;
-  const pct = parseFloat(targetZonePct) || 0;
-  return targetZone && pct > 0 && pct < 100 ? gpa * (1 - pct / 100) : gpa;
-}
-
-function calcTotals({ tankSize, galPerAcre, targetZone, targetZonePct, totalAcres, ratePerAcre }) {
-  const ts  = parseFloat(tankSize)    || 0;
-  const gpa = calcGpa({ galPerAcre, targetZone, targetZonePct });
-  const ta  = parseFloat(totalAcres)  || 0;
-  const rpa = parseFloat(ratePerAcre) || 0;
-  const acreLoads      = ts > 0 && gpa > 0 ? ts / gpa : 0;
-  // Use Math.round when ta/acreLoads is within 0.002 of a whole number — avoids
-  // floating-point errors when gal/acre was back-calculated from a whole-load target
-  const rawLoadCount   = acreLoads > 0 ? ta / acreLoads : 0;
-  const fullLoads      = ta > 0 && acreLoads > 0
-    ? (Math.abs(rawLoadCount - Math.round(rawLoadCount)) < 0.002
-        ? Math.round(rawLoadCount)
-        : Math.floor(rawLoadCount))
-    : 0;
-  const partialAcresRaw = acreLoads > 0 ? ta - fullLoads * acreLoads : 0;
-  // Snap to zero if within 0.1 acres — floating-point artifact from back-calculated gal/acre
-  const partialAcres   = Math.abs(partialAcresRaw) < 0.1 ? 0 : partialAcresRaw;
-  const totalPerTankRaw   = rpa * acreLoads;
-  const partialPerTankRaw = rpa * partialAcres;
-  return {
-    acreLoads:          acreLoads    ? acreLoads.toFixed(2)    : "—",
-    fullLoads:          fullLoads    || "—",
-    totalPerTank:       totalPerTankRaw ? totalPerTankRaw.toFixed(2) : "—",
-    acreLoadsRaw:       acreLoads,
-    totalPerTankRaw,
-    partialAcres:       partialAcres,
-    partialLoads:       (fullLoads > 0 && partialAcres > 0.01) ? 1 : 0,
-    partialPerTankRaw,
-  };
 }
 
 // Format oz total as "X gal Y oz" breakdown
@@ -388,15 +350,6 @@ function canonicalUnit(u) {
   return u; // pass through anything else
 }
 
-// Back-calc rate/acre from amount per tank.
-// For liquid oz chemicals: amount is in gallons → multiply by OZ_PER_GAL.
-// For dry/lb chemicals: amount is already in the rate unit (oz or lb) → no conversion.
-function rateFromGalPerTank(galPerTank, acreLoads, isDryUnit) {
-  if (!galPerTank || !acreLoads || acreLoads <= 0) return "";
-  const factor = isDryUnit ? 1 : OZ_PER_GAL;
-  return ((parseFloat(galPerTank) * factor) / acreLoads).toFixed(2);
-}
-
 
 function addMinutes(timeStr, minutes) {
   if (!timeStr) return "";
@@ -467,11 +420,8 @@ function printTicket(form, chemicals, totalAcres, fieldSchedule, orgName, isMetr
     if (!chem) return null;
     const { effRate, isOzUnit, isDryOzUnit, roundQtr, calc } = resolveChemRow(r, chem, acreLoadsRaw, form, totalAcres);
     const fmtFull = (oz) => roundQtr && isOzUnit ? (fmtOzAsDecimalGal(oz) || "—") : fmtTankAmount(oz, chem.unit);
-    // When lessThanOneTank but floating-point snapping rounds fullLoads up to 1 and collapses
-    // partialAcres to 0, partialPerTankRaw becomes 0 — fall back to totalPerTankRaw for "this load."
-    const partRaw = r.inputMode === "galtank"
-      ? calc.totalPerTankRaw
-      : (calc.partialPerTankRaw > 0 ? calc.partialPerTankRaw : (lessThanOneTank ? calc.totalPerTankRaw : 0));
+    // Rate × this load's acres, also for a product entered per tank (#71).
+    const partRaw = lastLoadAmountRaw(calc, lessThanOneTank);
     const fullFmt = fmtFull(calc.totalPerTankRaw);
     const partFmt = fmtFull(partRaw);
     const useLibContainer = !!chem.containerSize;
@@ -1286,15 +1236,9 @@ function ChemicalRow({ chem, chemicals, tankSize, galPerAcre, totalAcres, onChan
     effectiveRate = rateFromGalPerTank(chem.galPerTank, acreLoadsRaw, isDryUnit);
   }
 
-  // For the oz/ac label in gal/tank mode: if this is a partial-only load (totalAcres <
-  // one full tank), back-calc from the actual acres being sprayed so the displayed
-  // rate reflects what's going on the ground, not what a full tank would yield.
-  const ta = parseFloat(totalAcres) || 0;
-  const galtankLabelAcres = (inputMode === "galtank" && chem.galPerTank && ta > 0 && acreLoadsRaw > 0 && ta < acreLoadsRaw)
-    ? ta : acreLoadsRaw;
-  const galtankLabelRate = (inputMode === "galtank" && chem.galPerTank)
-    ? rateFromGalPerTank(chem.galPerTank, galtankLabelAcres, isDryUnit)
-    : effectiveRate;
+  // The amount per tank is for a full tank; the rate it gives is the one saved and
+  // applied on every load, a short last load included (#71).
+  const galtankLabelRate = effectiveRate;
 
   // When rounding is active: round the full-tank oz up to nearest ¼ gal,
   // then back-calculate a new effectiveRate from that rounded amount
@@ -1313,8 +1257,8 @@ function ChemicalRow({ chem, chemicals, tankSize, galPerAcre, totalAcres, onChan
   const displayRate = roundQtr && isOzUnit ? roundedEffectiveRate : effectiveRate;
   const calc        = calcTotals({ tankSize, galPerAcre, totalAcres, ratePerAcre: displayRate });
   const tankRaw     = calc.totalPerTankRaw;
-  // galtank mode: amount is fixed per tank, not rate-based — partial load uses same quantity
-  const partialRaw  = inputMode === "galtank" ? calc.totalPerTankRaw : calc.partialPerTankRaw;
+  // A short last load gets rate × its acres, also for a product entered per tank (#71).
+  const partialRaw  = calc.partialPerTankRaw;
   const partialAc   = calc.partialAcres;
 
   // Display helpers
@@ -2981,7 +2925,7 @@ export default function App() {
         if (!c) return null;
         const { effRate, isOzUnit, roundQtr, calc } = resolveChemRow(r, c, acreLoadsRaw, form, totalAcres);
         const fmtFull    = (oz) => roundQtr && isOzUnit ? (fmtOzAsDecimalGal(oz) || "—") : fmtTankAmount(oz, c.unit);
-        const partRaw    = r.inputMode === "galtank" ? calc.totalPerTankRaw : calc.partialPerTankRaw;
+        const partRaw    = calc.partialPerTankRaw;
         const tankFmt    = fmtFull(calc.totalPerTankRaw);
         const partialFmt = calc.partialAcres > 0.01 ? fmtFull(partRaw) : null;
         return {
