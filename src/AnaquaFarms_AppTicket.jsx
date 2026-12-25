@@ -13,7 +13,7 @@ import { acresEditMark } from "./acresEdit.js";
 import { sharedBoundaryIndex } from "./utils/sharedBoundary";
 import { EMPTY_FIELD_FILTERS, makeFieldFilter, countFieldFilters, lastSprayedByField, sprayedDaysAgo, lastProductByField, daysAgo } from "./fieldFilters";
 import FieldImport from "./FieldImport";
-import CropYears from "./CropYears";
+import CropYears, { FirstCropYear } from "./CropYears";
 import { cropYearIndex, loadFieldCrops } from "./cropYearData.js";
 import { readTableRows } from "./import/readers";
 import { detectChemColumns, CHEM_ROLE_LABELS } from "./import/chemicals";
@@ -2689,7 +2689,7 @@ export default function App() {
     loadFieldCrops(supabase, currentOrg.id).then(({ rows, error }) => { if (live) setFieldCrops(error ? null : rows); });
     return () => { live = false; };
   }, [session, currentOrg?.id]);
-  const cropIdx = React.useMemo(() => cropYearIndex(fieldCrops || []), [fieldCrops]);
+  const cropIdx = React.useMemo(() => cropYearIndex(fieldCrops || [], orgFeatures.cropYear), [fieldCrops, orgFeatures.cropYear]);
   // Fields kept separately on one boundary (id → the others on it).
   const sharedBoundary = React.useMemo(() => sharedBoundaryIndex(fieldLibrary), [fieldLibrary]);
 
@@ -6074,6 +6074,12 @@ export default function App() {
                   )}
                 </div>
               </div>
+            )}
+
+            {/* A farm with no fields yet picks its crop year before adding them. */}
+            {isOwner && fieldCrops && !dbLoading && !fieldLibrary.length && !cropIdx.started && (
+              <FirstCropYear theme={theme} isMobile={isMobile} ui={{ cardT, sectionTitleT, noteT, softBtnT }}
+                onPick={(year) => markSetupDone({ cropYear: year })} />
             )}
 
             {/* One importer for every field file. On phones it shows nothing until a

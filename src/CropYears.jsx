@@ -92,6 +92,31 @@ export default function CropYears({
   );
 }
 
+// ── First crop year ───────────────────────────────────────────────────────────
+// Shown while the Fields screen is still empty, so a new farm picks its year first and
+// every field it then adds or imports is recorded under it.
+export function FirstCropYear({ theme, isMobile, ui, onPick }) {
+  const { cardT, sectionTitleT, noteT, softBtnT } = ui;
+  const thisYear = new Date().getFullYear();
+  const [busy, setBusy] = useState(false);
+  const pick = async (year) => { setBusy(true); await onPick(year); setBusy(false); };
+  return (
+    <div style={{ ...cardT, padding: isMobile ? "14px" : "18px 20px" }}>
+      <div style={{ ...sectionTitleT, marginBottom: 4 }}>First, which crop year is this?</div>
+      <div style={{ ...noteT, marginBottom: 12 }}>
+        The crop on each field you add will be saved under this year, so BoomLog can tell this
+        year's crop from last year's. When the season turns over, use Start new crop year here.
+      </div>
+      <div style={{ display: "flex", gap: 9, flexWrap: "wrap" }}>
+        {[thisYear, thisYear + 1].map(y => (
+          <button key={y} type="button" disabled={busy} onClick={() => pick(y)}
+            style={{ ...softBtnT, background: theme.tintGreen, color: theme.onGreen, padding: "11px 22px", fontSize: 15, fontWeight: 800 }}>{y}</button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 // ── Start new crop year ───────────────────────────────────────────────────────
 function StartYearDialog({ theme, isMobile, fields, idx, supabase, orgId, showToast, refresh, labelT, noteT, inp, softBtnT, onClose, onStarted }) {
   const thisYear = new Date().getFullYear();
