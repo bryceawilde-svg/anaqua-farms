@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
-import { boundaryGroups, outlineTooltip } from "./utils/sharedBoundary";
+import { outlineTooltip } from "./utils/sharedBoundary";
+import { mapGroups } from "./utils/fieldPins";
+import { fieldLayer } from "./utils/fieldLayer";
 
 // Same look as the cab's queue map: library fields in magenta, the picked one in yellow.
 const FIELD_STYLE = { color: "#e000e0", weight: 2,   fillColor: "#e67be6", fillOpacity: 0.30, opacity: 1 };
@@ -55,9 +57,9 @@ export default function FieldHistoryMap({ fields, tickets, theme, isMobile, onOp
   const [tall, setTall]         = useState(false);  // phone: sheet pulled up over most of the map
   const rowRefs = useRef({});
 
-  const mapped = useMemo(() => fields.filter(f => f.boundary_geojson), [fields]);
-  // One outline per boundary; fields that share one are picked from the sheet.
-  const groups = useMemo(() => boundaryGroups(mapped), [mapped]);
+  // One outline per boundary (fields that share one are picked from the sheet), and a
+  // dot for each field that only has a map pin.
+  const groups = useMemo(() => mapGroups(fields), [fields]);
   const withHistory = useMemo(() => {
     const ids = new Set();
     for (const t of tickets) for (const f of (t.selectedFields || [])) ids.add(f.id);
@@ -100,17 +102,18 @@ export default function FieldHistoryMap({ fields, tickets, theme, isMobile, onOp
     return () => { ro?.disconnect(); map.remove(); mapRef.current = null; };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const fieldKey = mapped.map(f => f.id).join(",");
+  const fieldKey = groups.map(g => (g.pin ? g.key : g.fields.map(f => f.id).join(","))).join(",");
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
     new Set(Object.values(layersRef.current)).forEach(l => l.remove());
     layersRef.current = {};
     const bounds = [];
-    for (const { key, fields: group } of groups) {
-      let gj; try { gj = JSON.parse(key); } catch { continue; }
+    for (const entry of groups) {
+      const { fields: group } = entry;
       const dash = group.length > 1 ? { dashArray: "7 5" } : {};
-      const layer = L.geoJSON(gj, { style: { ...(group.some(f => withHistory.has(f.id)) ? HAS_STYLE : FIELD_STYLE), ...dash } });
+      const layer = fieldLayer(entry, { ...(group.some(f => withHistory.has(f.id)) ? HAS_STYLE : FIELD_STYLE), ...dash });
+      if (!layer) continue;
       // No standing labels: with a whole farm on screen they pile into an unreadable mat.
       // Desktop gets the name on hover; on a phone the sheet names the field you tap.
       if (!isMobile) layer.bindTooltip(outlineTooltip(group, { acres: false }), { sticky: true, className: "bl-field-label", opacity: 1 });
