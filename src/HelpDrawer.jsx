@@ -33,7 +33,7 @@ const TOPICS = [
       "Fields: search by name or filter by crop. Acres come from the field library — tap the acreage on a tag to override it for this job only.",
       "Chemicals: add a row per product, then enter either a rate per acre or gallons per tank. The other one is worked out for you.",
       "Tank setup: tank size and gal/acre drive the load count. Open the gear to save a tank size you use often.",
-      "Weather: wind and temperature auto-fill from your farm location. Set that under Account if the fields are blank.",
+      "Weather: nothing to enter here. Each field's wind and temperature are recorded when it is started from the cab, from the field's map location or your farm location under Account. You can also type them on the ticket's Field Schedule.",
     ],
     notes: [
       "Target Zone, if your org has it on, calculates loads and mix on a reduced band while the ticket still shows the broadcast rate.",
