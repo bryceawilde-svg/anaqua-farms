@@ -1,6 +1,7 @@
 import { useState, useCallback, useEffect, useRef } from "react";
 import { aiErrorMessage } from "./utils/plan";
 import { supabase } from "./supabaseClient";
+import { localDateYMD } from "./utils/dates";
 
 const CROPS = ["All", "Cotton", "Corn", "Soybean", "Sorghum"];
 const TOPICS = [
@@ -27,7 +28,7 @@ function getDayName() {
 }
 
 function getCacheKey(crop, topic) {
-  return `agfeed_${crop}_${topic}_${new Date().toISOString().slice(0, 10)}`;
+  return `agfeed_${crop}_${topic}_${localDateYMD()}`;
 }
 
 function ArticleCard({ article, index, isDaily }) {
