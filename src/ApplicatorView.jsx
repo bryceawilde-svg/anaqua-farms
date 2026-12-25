@@ -5,6 +5,7 @@ import TargetZoneBadge, { isTargetZone } from "./TargetZoneBadge";
 import { AttachmentStrip } from "./Attachments";
 import { attachmentList } from "./utils/attachments";
 import { avoidWinds, goodWinds, hazardsAtRiskFor, hazardLine, windList } from "./utils/drift";
+import { localDateYMD } from "./utils/dates";
 
 function fmtDate(d) {
   if (!d) return "";
@@ -22,13 +23,6 @@ function fmtHHMM(t) {
 function nowHHMM() {
   const d = new Date();
   return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
-}
-
-// Local date in YYYY-MM-DD — avoids toISOString() which is UTC and
-// rolls the date forward if you're west of UTC late in the evening.
-function localDateYMD() {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
 }
 
 function degToCompass(deg) {
