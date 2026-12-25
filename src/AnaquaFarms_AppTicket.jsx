@@ -9,6 +9,7 @@ import { attachmentList } from "./utils/attachments";
 import { hazardLine, hazardsAtRiskFor, goodWinds, groupByWind, windList, parseHourly, sprayWindows, windowLabel, SPRAY_MPH, DIRS } from "./utils/drift";
 import { DriftEditor, DriftBadge } from "./DriftRisks";
 import { AcresInput, AcresEditedTag } from "./FieldAcres";
+import { FieldPinButton } from "./FieldPinDialog";
 import { acresEditMark } from "./acresEdit.js";
 import { sharedBoundaryIndex } from "./utils/sharedBoundary";
 import { EMPTY_FIELD_FILTERS, makeFieldFilter, countFieldFilters, lastSprayedByField, sprayedDaysAgo, lastProductByField, daysAgo } from "./fieldFilters";
@@ -3301,7 +3302,8 @@ export default function App() {
       ? ["non-gmo"]
       : (newField.traits || []);
     // No id — sequence assigns it; insert with select to get assigned id back
-    const rec = { name: newField.name, acres: parseFloat(newField.acres), crop: newField.crop||"", traits: autoTraits };
+    const rec = { name: newField.name, acres: parseFloat(newField.acres), crop: newField.crop||"", traits: autoTraits,
+      ...(newField.centroid_lat ? { centroid_lat: newField.centroid_lat, centroid_lng: newField.centroid_lng } : {}) };
     const { data, error } = await supabase.from("fields")
       .insert(fieldForWrite({ ...rec, user_id: session.user.id, org_id: currentOrg?.id }))
       .select("*").single();
@@ -6060,6 +6062,8 @@ export default function App() {
                             </div>
                           </div>
                         )}
+                        <div><FieldPinButton value={newField} name={newField.name} onChange={pin => setNewField(d => ({ ...d, ...pin }))}
+                          farm={[currentOrg?.farm_lat, currentOrg?.farm_lng].map(parseFloat)} fields={fieldLibrary} theme={theme} isMobile={isMobile} /></div>
                       </div>
                       <div style={{ display:"flex", gap:9 }}>
                         <button onClick={() => setAddFieldMode(null)} style={{ flex:1, padding:14, borderRadius:13, border:`1.5px solid ${theme.inputLine}`, background: theme.card, color: theme.ink2, fontSize:15, fontWeight:700, cursor:"pointer" }}>Back</button>
@@ -6112,6 +6116,10 @@ export default function App() {
                   background: theme.green, color:"#fff", border:"none", borderRadius:6,
                   padding:"8px 18px", cursor:"pointer", fontSize:13, fontWeight:700, whiteSpace:"nowrap"
                 }}>+ Add Field</button>
+              </div>
+              <div style={{ marginTop:10 }}>
+                <FieldPinButton value={newField} name={newField.name} onChange={pin => setNewField(d => ({ ...d, ...pin }))}
+                  farm={[currentOrg?.farm_lat, currentOrg?.farm_lng].map(parseFloat)} fields={fieldLibrary} theme={theme} isMobile={isMobile} />
               </div>
               {CROP_TRAITS[newField.crop] && (
                 <div style={{ marginTop:10 }}>
@@ -6394,6 +6402,10 @@ export default function App() {
                             <button onClick={() => setEditingFieldId(null)} style={{ flex:1, padding:10, borderRadius:10, border:`1.5px solid ${theme.inputLine}`, background: theme.card, color: theme.ink2, fontWeight:700, fontSize:13, cursor:"pointer" }}>Cancel</button>
                             <button onClick={saveFieldEdit} style={{ flex:1, padding:10, borderRadius:10, border:"none", background: theme.green, color:"#fff", fontWeight:700, fontSize:13, cursor:"pointer" }}>Save</button>
                           </div>
+                          <div style={{ marginTop:10 }}>
+                            <FieldPinButton value={editFieldDraft} name={editFieldDraft.name} onChange={pin => setEditFieldDraft(d => ({ ...d, ...pin }))}
+                              farm={[currentOrg?.farm_lat, currentOrg?.farm_lng].map(parseFloat)} fields={fieldLibrary} theme={theme} isMobile={isMobile} />
+                          </div>
                           {/* Drift and Delete live here, not on every row, so a slip can't reach them */}
                           <div style={{ display:"flex", gap:8, marginTop:10 }}>
                             <button onClick={() => { setEditingFieldId(null); setDriftFieldId(f.id); }} style={{
@@ -6533,6 +6545,8 @@ export default function App() {
                                 <button onClick={() => { setEditingFieldId(null); setCopyBoundaryTargetId(f.id); setBoundarySearch(""); }}
                                   style={{ background: theme.fill, color: theme.ink2, border:"none", borderRadius:5, padding:"4px 10px", cursor:"pointer", fontSize:12, fontWeight:700, fontFamily:"inherit" }}>
                                   {f.boundary ? "Change boundary" : "Copy boundary from another field"}</button>
+                                <FieldPinButton value={editFieldDraft} name={editFieldDraft.name} onChange={pin => setEditFieldDraft(d => ({ ...d, ...pin }))}
+                                  farm={[currentOrg?.farm_lat, currentOrg?.farm_lng].map(parseFloat)} fields={fieldLibrary} theme={theme} isMobile={isMobile} />
                                 <span style={{ flex:1 }} />
                                 <button onClick={() => { setEditingFieldId(null); deleteField(f.id); }}
                                   style={{ background:"none", color: theme.red, border:`1px solid ${theme.red}`, borderRadius:5, padding:"4px 10px", cursor:"pointer", fontSize:12, fontWeight:700, fontFamily:"inherit" }}>Delete field</button>
