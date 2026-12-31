@@ -30,6 +30,7 @@ import CostButton from "./CostEstimate";
 import { QRCodeSVG } from "qrcode.react";
 import { buildTheme, ACCENTS, DEFAULT_THEME } from "./utils/theme";
 import { trialDaysLeft, aiErrorMessage } from "./utils/plan";
+import { mergeFieldWeather } from "./utils/fieldSchedule";
 import Landing from "./Landing";
 
 // ── Constants ──────────────────────────────────────────────────────────────────
@@ -3169,6 +3170,23 @@ export default function App() {
     if (error) console.error("Failed to save field weather:", error);
   };
 
+  // Weather fetched after a cab Start lands seconds later. Merge it onto the field
+  // in the latest schedule, so a stop or another start recorded meanwhile stays (#97).
+  const ticketsRef = useRef(tickets);
+  useEffect(() => { ticketsRef.current = tickets; }, [tickets]);
+  const saveStartWeather = async (ticketId, fieldId, weather) => {
+    const ticket = ticketsRef.current.find(t => t.id === ticketId);
+    if (!ticket || !weather) return;
+    const updatedSchedule = mergeFieldWeather(ticket.fieldSchedule, fieldId, weather);
+    if (updatedSchedule === (ticket.fieldSchedule || [])) return;
+    ticketsRef.current = ticketsRef.current.map(t => t.id === ticketId ? { ...t, fieldSchedule: updatedSchedule } : t);
+    setTickets(prev => prev.map(t => t.id === ticketId ? { ...t, fieldSchedule: mergeFieldWeather(t.fieldSchedule, fieldId, weather) } : t));
+    const { error } = await supabase.from("tickets")
+      .update({ field_schedule: updatedSchedule })
+      .eq("id", ticketId);
+    if (error) console.error("Failed to save field weather:", error);
+  };
+
   const saveFieldSchedule = async (ticketId, updatedSchedule) => {
     // Auto-transition queue_status based on schedule state
     const ticket = tickets.find(t => t.id === ticketId);
@@ -4272,6 +4290,7 @@ export default function App() {
             tickets={tickets.filter(t => t.team_view).slice().reverse()}
             fieldLibrary={fieldLibrary}
             onSaveFieldSchedule={saveFieldSchedule}
+            onSaveStartWeather={saveStartWeather}
             onReorderFields={reorderTicketFields}
             isOwner={isOwner}
             farmLat={currentOrg?.farm_lat}

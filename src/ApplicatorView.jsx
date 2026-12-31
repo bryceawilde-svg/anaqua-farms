@@ -80,7 +80,7 @@ const LIGHT_FALLBACK = {
   navOff:"#999", inputLine:"#c8dbb0",
 };
 
-export default function ApplicatorView({ tickets, fieldLibrary, onSaveFieldSchedule, onReorderFields, isOwner, onPrintTicket, onToggleQueue, farmLat, farmLng, onRefresh, isMobile, theme, topInset = 0, bottomInset = 0, headerSlot = null, onDetailChange, driftHazards = [] }) {
+export default function ApplicatorView({ tickets, fieldLibrary, onSaveFieldSchedule, onSaveStartWeather, onReorderFields, isOwner, onPrintTicket, onToggleQueue, farmLat, farmLng, onRefresh, isMobile, theme, topInset = 0, bottomInset = 0, headerSlot = null, onDetailChange, driftHazards = [] }) {
   const t_ = theme || LIGHT_FALLBACK;
   const [selectedTicket,    setSelectedTicket]    = useState(null);
   const [focusFieldId,      setFocusFieldId]      = useState(null);
@@ -356,9 +356,9 @@ export default function ApplicatorView({ tickets, fieldLibrary, onSaveFieldSched
     if (wxLat && wxLng) {
       fetchFieldWeather(wxLat, wxLng).then(weather => {
         if (!weather) return; // API failed — don't overwrite with empty data
-        onSaveFieldSchedule(t.id, updated.map((fs, i) =>
-          i === idx ? { ...fs, fieldWeather: weather } : fs
-        ));
+        // Merged onto the latest schedule by field id, not onto `updated`, which
+        // predates anything recorded while the weather was loading (#97).
+        onSaveStartWeather?.(t.id, field.id, weather);
       });
     }
   };
