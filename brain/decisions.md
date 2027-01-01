@@ -5,6 +5,11 @@ decided. Agents read this before asking anything; if it's answered here, don't a
 
 ---
 
+## 2027-01-01 — Executive covers safety-critical PRs
+- The executive may merge rate/mix, REI/WPS and record-report PRs under the
+  stricter checks in `ownership.md`. Migrations, edge-function deploys, security and
+  money stay with Bryce. (Bryce)
+
 ## 2026-12-31 — Executive agent
 - An executive agent now answers the engineering agent's questions (`needs-exec`),
   triages found issues, and merges agent PRs outside the Bryce list in

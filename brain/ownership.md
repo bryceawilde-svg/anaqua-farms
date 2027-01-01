@@ -26,20 +26,27 @@ authority it decides, labels, merges and closes without asking.
 - Approve features and enhancements that fit `product.md`.
 - Revert its own merge immediately if main's checks fail after it.
 
+### Safety-critical PRs — the executive may merge, under stricter checks
+Chemical rate and mix math, the mix sheet, REI / WPS posting, TDA and other
+application-record reports and exports. (Bryce, 2027-01-01.) All of these must hold,
+or it escalates with `needs-bryce`:
+- The PR has tests that exercise the changed math or record logic, and they pass.
+- The executive computes at least one worked example by hand, independently of the
+  PR's code, and the app's output matches it exactly.
+- For rate changes: all five places in CLAUDE.md rule 6 agree, checked one by one.
+- For REI / TDA: the review states which records change and why the old ones were wrong.
+- No label data is added, guessed or defaulted.
+- At most one safety-critical merge per run, and main's checks re-run after it.
+
 ### The Bryce list — the executive reviews, recommends, and stops
 1. **Migrations and the live database.** Any PR with files in `supabase/migrations/`
    or SQL to run. Bryce applies the migration, comments `applied`, and the executive
    merges on its next run.
 2. **Edge functions** (`supabase/functions/`): Bryce deploys them. Same flow:
    Bryce comments `deployed`, then the executive merges.
-3. **Safety-critical output:** chemical rate and mix math, the mix sheet, REI / WPS
-   posting, TDA and other application-record reports and exports, label data.
-   The executive does a full review, recomputes a worked example itself, and posts a
-   sign-off recommendation. Bryce comments `approve` (or labels `bryce-approved`)
-   and the executive merges on its next run.
-4. **Security and money:** auth, RLS, secrets, plans/billing/Stripe.
-5. **Anything that deletes customer data**, contacts customers, or changes legal text.
-6. **PRs Bryce opened himself** (branches not starting with `agent/`): review and
+3. **Security and money:** auth, RLS, secrets, plans/billing/Stripe.
+4. **Anything that deletes customer data**, contacts customers, or changes legal text.
+5. **PRs Bryce opened himself** (branches not starting with `agent/`): review and
    recommend only.
 
 Escalations use `needs-bryce` with one comment that starts with a one-line
