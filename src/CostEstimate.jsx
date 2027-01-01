@@ -9,18 +9,10 @@ const money = (n) => "$" + n.toLocaleString(undefined, { minimumFractionDigits: 
 // price, at the rate on the ticket. Costs are per acre underneath; metric only
 // changes the label.
 //
-// Spot spray (`spotLessPct` set, the ticket's "% less than broadcast"): a tank is
-// mixed with rate x acres-per-load at the reduced gal/ac, so at the ticket's own
-// coverage (100 - spotLessPct) a field acre costs the full rate x price. How much
-// of the field actually gets sprayed depends on weed pressure, so per acre and
-// total scale by sprayed% / (100 - spotLessPct), from a "% of field sprayed" the
-// user can change here. It starts at the ticket's estimate and is never saved.
-// Per load stays the cost of what the ticket puts in a tank.
-export default function CostButton({ theme, lines, acresPerLoad, totalAcres, isMetric, spotLessPct }) {
+// Everything is figured at the full rate over the whole field, spot spray or not.
+export default function CostButton({ theme, lines, acresPerLoad, totalAcres, isMetric }) {
   const [open, setOpen] = useState(false);
   const [pos, setPos] = useState(null);
-  const spot = spotLessPct > 0 && spotLessPct < 100;
-  const [sprayedPct, setSprayedPct] = useState("");
   const ref = useRef(null);
 
   // Fixed to the window so a card's overflow can't clip it; follows the chip on
@@ -32,14 +24,25 @@ export default function CostButton({ theme, lines, acresPerLoad, totalAcres, isM
 
   useEffect(() => {
     if (!open) return;
-    const close = (e) => { if (ref.current && !ref.current.contains(e.target)) setOpen(false); };
+    // Close on a tap outside, not on the start of a touch: a drag to scroll
+    // moves the finger (or is cancelled by the browser) and leaves it open.
+    let down = null;
+    const start = (e) => { down = ref.current && !ref.current.contains(e.target) ? { x: e.clientX, y: e.clientY } : null; };
+    const end = (e) => {
+      if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 10) setOpen(false);
+      down = null;
+    };
+    const cancel = () => { down = null; };
     const esc = (e) => { if (e.key === "Escape") setOpen(false); };
-    document.addEventListener("pointerdown", close);
+    document.addEventListener("pointerdown", start);
+    document.addEventListener("pointerup", end);
+    document.addEventListener("pointercancel", cancel);
     document.addEventListener("keydown", esc);
     window.addEventListener("resize", place);
     window.addEventListener("scroll", place, true);
     return () => {
-      document.removeEventListener("pointerdown", close); document.removeEventListener("keydown", esc);
+      document.removeEventListener("pointerdown", start); document.removeEventListener("pointerup", end);
+      document.removeEventListener("pointercancel", cancel); document.removeEventListener("keydown", esc);
       window.removeEventListener("resize", place); window.removeEventListener("scroll", place, true);
     };
   }, [open]);
@@ -48,14 +51,12 @@ export default function CostButton({ theme, lines, acresPerLoad, totalAcres, isM
 
   const priced   = lines.filter(l => l.costPerAcre != null);
   const missing  = lines.length - priced.length;
-  const pctNum   = parseFloat(sprayedPct === "" ? 100 - spotLessPct : sprayedPct);
-  const coverage = spot ? (pctNum >= 0 && pctNum <= 100 ? pctNum / (100 - spotLessPct) : null) : 1;
   const mixPerAcre = priced.reduce((s, l) => s + l.costPerAcre, 0);
-  const perAcre  = coverage == null ? null : mixPerAcre * coverage;
+  const perAcre  = mixPerAcre;
   const perArea  = (v) => isMetric ? v / AC_TO_HA : v;
   const areaUnit = isMetric ? "ha" : "ac";
   const perLoad  = acresPerLoad > 0 ? mixPerAcre * acresPerLoad : null;
-  const total    = totalAcres > 0 && perAcre != null ? perAcre * totalAcres : null;
+  const total    = totalAcres > 0 ? perAcre * totalAcres : null;
 
   const mono = { fontFamily: "'Space Grotesk',monospace", fontWeight: 700, color: theme.ink };
   const stat = (label, value) => (
@@ -83,19 +84,8 @@ export default function CostButton({ theme, lines, acresPerLoad, totalAcres, isM
             </div>
           ) : (
             <>
-              {spot && (
-                <label style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 9, fontSize: 12, color: theme.ink2 }}>
-                  Spot spray:
-                  <input type="number" min="0" max="100" step="1" inputMode="decimal"
-                    value={sprayedPct === "" ? String(+(100 - spotLessPct).toFixed(1)) : sprayedPct}
-                    onChange={e => setSprayedPct(e.target.value)}
-                    style={{ width: 54, padding: "3px 6px", fontSize: 13, borderRadius: 7, border: `1.5px solid ${theme.line}`,
-                      background: theme.card, color: theme.ink, fontFamily: "'Space Grotesk',monospace", fontWeight: 700 }} />
-                  % of field sprayed
-                </label>
-              )}
               <div style={{ display: "flex", gap: 10, marginBottom: 9 }}>
-                {stat(`Per ${areaUnit}`, perAcre == null ? null : perArea(perAcre))}
+                {stat(`Per ${areaUnit}`, perArea(perAcre))}
                 {stat("Per load", perLoad)}
                 {stat("Total", total)}
               </div>
@@ -104,11 +94,11 @@ export default function CostButton({ theme, lines, acresPerLoad, totalAcres, isM
                   <span style={{ color: theme.ink2, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{l.name}</span>
                   {l.costPerAcre == null
                     ? <span style={{ color: theme.amber, fontWeight: 600, flexShrink: 0 }}>no price</span>
-                    : <span style={{ ...mono, fontSize: 12, flexShrink: 0 }}>{coverage == null ? "—" : `${money(perArea(l.costPerAcre * coverage))}/${areaUnit}`}</span>}
+                    : <span style={{ ...mono, fontSize: 12, flexShrink: 0 }}>{`${money(perArea(l.costPerAcre))}/${areaUnit}`}</span>}
                 </div>
               ))}
               <div style={{ fontSize: 10.5, color: theme.mut, marginTop: 6, lineHeight: 1.4 }}>
-                Estimate from library prices{spot ? ", per field acre at the % sprayed" : ""}{missing ? `; ${missing} product${missing > 1 ? "s" : ""} not counted` : ""}.
+                Estimate from library prices{missing ? `; ${missing} product${missing > 1 ? "s" : ""} not counted` : ""}.
               </div>
             </>
           )}

@@ -9,13 +9,36 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="BoomLog" />
     <link rel="apple-touch-icon" href="/apple-touch-icon-180x180.png" />
+    <!-- Launch screens for the home-screen app. Without one, iOS fades in through
+         white before the page paints. Same colour as the manifest background_color,
+         the boot background below and the app's loading screen on phones. -->
+    <link rel="apple-touch-startup-image" media="screen and (device-width: 440px) and (device-height: 956px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" href="/splash/1320x2868.png" />
+    <link rel="apple-touch-startup-image" media="screen and (device-width: 402px) and (device-height: 874px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" href="/splash/1206x2622.png" />
+    <link rel="apple-touch-startup-image" media="screen and (device-width: 430px) and (device-height: 932px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" href="/splash/1290x2796.png" />
+    <link rel="apple-touch-startup-image" media="screen and (device-width: 420px) and (device-height: 912px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" href="/splash/1260x2736.png" />
+    <link rel="apple-touch-startup-image" media="screen and (device-width: 393px) and (device-height: 852px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" href="/splash/1179x2556.png" />
+    <link rel="apple-touch-startup-image" media="screen and (device-width: 428px) and (device-height: 926px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" href="/splash/1284x2778.png" />
+    <link rel="apple-touch-startup-image" media="screen and (device-width: 390px) and (device-height: 844px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" href="/splash/1170x2532.png" />
+    <link rel="apple-touch-startup-image" media="screen and (device-width: 375px) and (device-height: 812px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" href="/splash/1125x2436.png" />
+    <link rel="apple-touch-startup-image" media="screen and (device-width: 414px) and (device-height: 896px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" href="/splash/1242x2688.png" />
+    <link rel="apple-touch-startup-image" media="screen and (device-width: 414px) and (device-height: 896px) and (-webkit-device-pixel-ratio: 2) and (orientation: portrait)" href="/splash/828x1792.png" />
+    <link rel="apple-touch-startup-image" media="screen and (device-width: 414px) and (device-height: 736px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" href="/splash/1242x2208.png" />
+    <link rel="apple-touch-startup-image" media="screen and (device-width: 375px) and (device-height: 667px) and (-webkit-device-pixel-ratio: 2) and (orientation: portrait)" href="/splash/750x1334.png" />
+    <link rel="apple-touch-startup-image" media="screen and (device-width: 320px) and (device-height: 568px) and (-webkit-device-pixel-ratio: 2) and (orientation: portrait)" href="/splash/640x1136.png" />
+    <link rel="apple-touch-startup-image" media="screen and (device-width: 1024px) and (device-height: 1366px) and (-webkit-device-pixel-ratio: 2) and (orientation: portrait)" href="/splash/2048x2732.png" />
+    <link rel="apple-touch-startup-image" media="screen and (device-width: 834px) and (device-height: 1194px) and (-webkit-device-pixel-ratio: 2) and (orientation: portrait)" href="/splash/1668x2388.png" />
+    <link rel="apple-touch-startup-image" media="screen and (device-width: 820px) and (device-height: 1180px) and (-webkit-device-pixel-ratio: 2) and (orientation: portrait)" href="/splash/1640x2360.png" />
+    <link rel="apple-touch-startup-image" media="screen and (device-width: 834px) and (device-height: 1112px) and (-webkit-device-pixel-ratio: 2) and (orientation: portrait)" href="/splash/1668x2224.png" />
+    <link rel="apple-touch-startup-image" media="screen and (device-width: 810px) and (device-height: 1080px) and (-webkit-device-pixel-ratio: 2) and (orientation: portrait)" href="/splash/1620x2160.png" />
+    <link rel="apple-touch-startup-image" media="screen and (device-width: 768px) and (device-height: 1024px) and (-webkit-device-pixel-ratio: 2) and (orientation: portrait)" href="/splash/1536x2048.png" />
+    <link rel="apple-touch-startup-image" media="screen and (device-width: 744px) and (device-height: 1133px) and (-webkit-device-pixel-ratio: 2) and (orientation: portrait)" href="/splash/1488x2266.png" />
 
     <!-- Favicon -->
     <link rel="icon" type="image/png" sizes="64x64" href="/pwa-64x64.png" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
 
     <!-- SEO -->
-    <meta name="description" content="Spray records from the office to the cab. Plan pesticide applications, send the mix sheet to the applicator's phone (works with no signal), and keep a filed application record for every field — exports in the Texas TDA format." />
+    <meta name="description" content="Spray records from the office to the cab. Plan pesticide applications, send the mix sheet to the applicator's phone (works with no signal), and keep an application record for every field that meets Worker Protection Standard (WPS) requirements." />
     <link rel="canonical" href="https://boomlog.app/" />
 
     <!-- Link previews (texts, Slack, Facebook, etc.) -->
@@ -23,7 +46,7 @@
     <meta property="og:site_name" content="BoomLog" />
     <meta property="og:url" content="https://boomlog.app/" />
     <meta property="og:title" content="BoomLog — spray records, from the office to the cab" />
-    <meta property="og:description" content="Spray records from the office to the cab. Plan pesticide applications, send the mix sheet to the applicator's phone (works with no signal), and keep a filed application record for every field — exports in the Texas TDA format." />
+    <meta property="og:description" content="Spray records from the office to the cab. Plan pesticide applications, send the mix sheet to the applicator's phone (works with no signal), and keep an application record for every field that meets Worker Protection Standard (WPS) requirements." />
     <meta property="og:image" content="https://boomlog.app/pwa-512x512.png" />
     <meta name="twitter:card" content="summary" />
     <meta name="application-name" content="BoomLog" />
@@ -41,7 +64,16 @@
          box is tapped, which also left the page sliding left and right. */
       html, body { overscroll-behavior: none; }
       body { margin: 0; overflow-x: clip; -webkit-text-size-adjust: 100%; -webkit-tap-highlight-color: transparent; }
+      /* The text in #root is for crawlers only: with JavaScript on, it used to flash
+         for a moment as a white page before the app's loading screen took over. */
+      .js #root > main { display: none; }
+      html.js { background: #0f1f0f; }
     </style>
+    <script>
+      // Hides the crawler text above. The page stays the launch-screen colour until
+      // the app's loading screen is up; the app then clears it.
+      document.documentElement.className += " js";
+    </script>
   </head>
   <body>
     <div id="root">
@@ -53,7 +85,7 @@
         <ul>
           <li><strong>Office:</strong> write spray tickets; BoomLog works out loads, product per tank and timing, and pulls wind and temperature onto the ticket.</li>
           <li><strong>Cab (Pro):</strong> the queued jobs, the mix sheet and a field list the applicator checks off. Works with no signal and syncs when it comes back.</li>
-          <li><strong>Records:</strong> an application record for every field; on Pro, reports export in the Texas TDA format.</li>
+          <li><strong>Records:</strong> an application record for every field that meets Worker Protection Standard (WPS) requirements, with a Texas TDA report built in.</li>
           <li><strong>Setup:</strong> import field boundaries from FarmMobile, Climate, Granular or FSA shapefiles, or a CSV.</li>
           <li><strong>Gate posting (Pro):</strong> a QR poster anyone can scan to see which fields are under a restricted-entry interval.</li>
         </ul>

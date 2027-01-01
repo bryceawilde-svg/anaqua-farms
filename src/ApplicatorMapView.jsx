@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
+import { boundaryGroups, outlineTooltip } from "./utils/sharedBoundary";
 
 const LIB_STYLE   = { color: "#e000e0", weight: 2,   fillColor: "#e67be6", fillOpacity: 0.35, opacity: 1 };
 const BASE_STYLE  = { color: "#1e6fd9", weight: 2.5, fillColor: "#3d8bff", fillOpacity: 0.45, opacity: 1 };
@@ -19,10 +20,12 @@ const ME_ICON = L.divIcon({
 export default function ApplicatorMapView({ fields, libraryFields = [], focusFieldId, completedFieldIds = [], onFieldClick, height = 280, borderRadius = 6, padBottom = 0 }) {
   const containerRef = useRef(null);
   const mapRef       = useRef(null);
-  const layersRef    = useRef({});  // ticket field id → L.geoJSON layer
+  const layersRef    = useRef({});  // ticket field id → L.geoJSON layer (shared outlines: one layer, several ids)
   const libLayersRef = useRef([]);
   const onClickRef   = useRef(onFieldClick);
   onClickRef.current = onFieldClick;
+  const completedFieldIdsRef = useRef(completedFieldIds);
+  useEffect(() => { completedFieldIdsRef.current = completedFieldIds; });
   const padRef       = useRef(padBottom);
   padRef.current     = padBottom;
   const meMarkerRef  = useRef(null);
@@ -116,10 +119,11 @@ export default function ApplicatorMapView({ fields, libraryFields = [], focusFie
     paddingBottomRight: [n, n + padRef.current],
   });
 
-  const addFieldLayer = (map, field, style, onClick) => {
-    let gj; try { gj = JSON.parse(field.boundary_geojson); } catch { return null; }
+  // One layer per outline; a shared boundary names every field on it.
+  const addFieldLayer = (map, key, tooltip, style, onClick) => {
+    let gj; try { gj = JSON.parse(key); } catch { return null; }
     const layer = L.geoJSON(gj, { style });
-    layer.bindTooltip(field.name, { sticky: true, opacity: 0.9 });
+    layer.bindTooltip(tooltip, { sticky: true, opacity: 0.9 });
     layer.on("click", () => {
       try { map.flyToBounds(layer.getBounds(), { ...fitPad(40), duration: 0.6 }); } catch { /* no-op */ }
       onClick?.();
@@ -140,21 +144,32 @@ export default function ApplicatorMapView({ fields, libraryFields = [], focusFie
     libLayersRef.current = [];
     layersRef.current = {};
 
-    const ticketIds = new Set(fields.map(f => f.id));
-    libraryFields
-      .filter(f => f.boundary_geojson && !ticketIds.has(f.id))
-      .forEach(field => {
-        const layer = addFieldLayer(map, field, LIB_STYLE);
+    const ticketGroups = boundaryGroups(fields);
+    const ticketKeys = new Set(ticketGroups.map(g => g.key));
+    const libGroups = boundaryGroups(libraryFields);
+    libGroups
+      .filter(g => !ticketKeys.has(g.key))
+      .forEach(g => {
+        const layer = addFieldLayer(map, g.key, outlineTooltip(g.fields, { acres: false }), LIB_STYLE);
         if (layer) libLayersRef.current.push(layer);
       });
 
     const doneSet = new Set(completedFieldIds);
     const allBounds = [];
-    fields.filter(f => f.boundary_geojson).forEach(field => {
-      const style = field.id === focusFieldId ? FOCUS_STYLE : doneSet.has(field.id) ? DONE_STYLE : BASE_STYLE;
-      const layer = addFieldLayer(map, field, style, () => onClickRef.current?.(field.id));
+    ticketGroups.forEach(({ key, fields: group }) => {
+      const ids = group.map(f => f.id);
+      // A field sharing this outline but not on the ticket is named, so the
+      // operator knows only part of the shape is to be sprayed.
+      const others = (libGroups.find(g => g.key === key)?.fields || []).filter(f => !ids.includes(f.id));
+      const tip = outlineTooltip(group, { acres: false })
+        + (others.length ? `<div style="font-size:11px;margin-top:3px;color:#a33">Not on this ticket: ${others.map(f => f.name.replace(/[<>&]/g, "")).join(", ")}</div>` : "");
+      const style = ids.includes(focusFieldId) ? FOCUS_STYLE : ids.every(id => doneSet.has(id)) ? DONE_STYLE : BASE_STYLE;
+      const layer = addFieldLayer(map, key, tip, style, () => {
+        const done = new Set(completedFieldIdsRef.current);
+        onClickRef.current?.((ids.find(id => !done.has(id)) ?? ids[0]));
+      });
       if (!layer) return;
-      layersRef.current[field.id] = layer;
+      ids.forEach(id => { layersRef.current[id] = layer; });
       try { allBounds.push(layer.getBounds()); } catch { /* no-op */ }
     });
 
@@ -168,11 +183,16 @@ export default function ApplicatorMapView({ fields, libraryFields = [], focusFie
   // Highlight + fly to focused field
   useEffect(() => {
     const doneSet = new Set(completedFieldIds);
+    // Fields on a shared outline share one layer: focus wins, done only when all are.
+    const byLayer = new Map();
     Object.entries(layersRef.current).forEach(([id, layer]) => {
-      const numId = Number(id);
+      if (!byLayer.has(layer)) byLayer.set(layer, []);
+      byLayer.get(layer).push(Number(id));
+    });
+    byLayer.forEach((ids, layer) => {
       layer.setStyle(
-        numId === focusFieldId ? FOCUS_STYLE :
-        doneSet.has(numId)     ? DONE_STYLE  : BASE_STYLE
+        ids.includes(focusFieldId)          ? FOCUS_STYLE :
+        ids.every(id => doneSet.has(id))    ? DONE_STYLE  : BASE_STYLE
       );
     });
     if (focusFieldId && layersRef.current[focusFieldId]) {

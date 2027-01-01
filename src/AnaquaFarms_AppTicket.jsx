@@ -1,15 +1,22 @@
-import React, { useState, useRef, useEffect, useCallback } from "react";
+import React, { useState, useRef, useEffect, useLayoutEffect, useCallback } from "react";
 import { supabase, SUPABASE_URL } from "./supabaseClient";
-import { fmtAcres, fmtAcresShort, fmtTankVol, fmtGpa, areaLabel, tankLabel, sprayRateLabel, windSpeedLabel, tempLabel, AC_TO_HA, GAL_TO_L, LB_TO_KG } from "./utils/units";
-import { parseCSV, csvCell } from "./utils/csv";
+import { fmtAcres, fmtAcresShort, fmtTankVol, fmtGpa, areaLabel, tankLabel, sprayRateLabel, windSpeedLabel, tempLabel, AC_TO_HA, GAL_TO_L, LB_TO_KG, windToStored, windToDisplay, tempToStored, tempToDisplay } from "./utils/units";
+import { csvCell } from "./utils/csv";
 import FieldMapPicker from "./FieldMapPicker";
 import FieldFilter from "./FieldFilter";
 import { AttachmentPicker, AttachmentStrip } from "./Attachments";
 import { attachmentList } from "./utils/attachments";
 import { hazardLine, hazardsAtRiskFor, goodWinds, groupByWind, windList, parseHourly, sprayWindows, windowLabel, SPRAY_MPH, DIRS } from "./utils/drift";
 import { DriftEditor, DriftBadge } from "./DriftRisks";
+import { AcresInput, AcresEditedTag } from "./FieldAcres";
+import { acresEditMark } from "./acresEdit.js";
+import { sharedBoundaryIndex } from "./utils/sharedBoundary";
 import { EMPTY_FIELD_FILTERS, makeFieldFilter, countFieldFilters, lastSprayedByField, sprayedDaysAgo, lastProductByField, daysAgo } from "./fieldFilters";
-import BoundaryAssignMap from "./BoundaryAssignMap";
+import FieldImport from "./FieldImport";
+import CropYears from "./CropYears";
+import { cropYearIndex, loadFieldCrops } from "./cropYearData.js";
+import { readTableRows } from "./import/readers";
+import { detectChemColumns, CHEM_ROLE_LABELS } from "./import/chemicals";
 import ApplicatorView from "./ApplicatorView";
 import FieldHistoryMap from "./FieldHistoryMap";
 import ScoutingView from "./ScoutingView";
@@ -20,8 +27,6 @@ import { buildSetupSteps } from "./utils/setupSteps";
 import { authRedirectTo } from "./utils/site";
 import HelpDrawer from "./HelpDrawer";
 import CostButton from "./CostEstimate";
-import JSZip from "jszip";
-import * as shapefile from "shapefile";
 import { QRCodeSVG } from "qrcode.react";
 import { buildTheme, ACCENTS, DEFAULT_THEME } from "./utils/theme";
 import { trialDaysLeft, aiErrorMessage } from "./utils/plan";
@@ -88,7 +93,6 @@ function rGrid(mobileCols, desktopCols, isMobile) {
   return `repeat(${cols}, 1fr)`;
 }
 
-const WALES_ORDER  = ["W","A","L","E","S","WDG","WP","D"];
 
 // ── GMO Trait × Herbicide Tolerance Reference ────────────────────────────────
 // Keys must match the trait logic in the AI crop-safety prompt.
@@ -135,6 +139,10 @@ const FORM_LABELS  = {
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
 const OZ_PER_GAL = 128;
+
+// The organization columns the app keeps in currentOrg. A new farm is re-read with
+// the same list, so its trial (trial_ends_at) shows straight away.
+const ORG_COLUMNS = "id, name, plan, trial_ends_at, features, unit_system, farm_zip, farm_lat, farm_lng, crops, timezone, posting_contacts";
 
 // Round a raw oz value UP to the nearest ¼ gallon (32 oz), return result in oz.
 // Uses a 0.01 oz epsilon snap: if the value is already within 0.01 oz of a
@@ -238,6 +246,35 @@ const DRY_FORM_TYPES = ["WDG","WP","D","WG"];
 // printed mixing sequence and sort to the end of the tank.
 const FORM_TYPE_ALIASES = { SC:"L", CS:"L", EC:"E" };
 const walesKey = (formType) => FORM_TYPE_ALIASES[formType] || formType;
+
+// WALES tank-mix order, once the tank is half full of water and agitating:
+//   water conditioners / compatibility agents (AMS…) first,
+//   W  wettable powders, dry flowables, WDG — pre-mixed in water,
+//   A  agitate until they're dispersed,
+//   L  liquid flowables, SC, CS,
+//   E  emulsifiable concentrates,
+//   S  solutions, then surfactants and oils last.
+// The library has one "A" (adjuvant) type, so the product name decides whether an
+// adjuvant is a conditioner that goes in first or a surfactant/oil that goes in last.
+const CONDITIONER_RE = /\b(ams|ammonium sulfate|water condition|conditioner|compatib|buffer|defoam|antifoam|anti-foam)/i;
+const MIX_STEP_NOTES = [
+  "Water conditioner — add first",
+  "Dry — pre-mix in water, add, then agitate until dispersed",
+  "Liquid flowable",
+  "Emulsifiable concentrate",
+  "Solution",
+  "Surfactant / oil — add last",
+  "",
+];
+function mixStep(chem) {
+  const k = walesKey(chem?.formType);
+  if (k === "A") return CONDITIONER_RE.test(chem?.name || "") ? 0 : 5;
+  if (DRY_FORM_TYPES.includes(k)) return 1;
+  if (k === "L") return 2;
+  if (k === "E") return 3;
+  if (k === "S") return 4;
+  return 6;   // formulation not set: list it last
+}
 
 // True when a chemical's container size is measured in lb (not gal).
 function chemContainerIsLb(chem) {
@@ -378,21 +415,6 @@ function fmtTime(t) {
   return `${h12}:${String(m).padStart(2,"0")} ${ampm}`;
 }
 
-function levenshtein(a, b) {
-  const m = a.length, n = b.length;
-  const dp = Array.from({length: m+1}, (_, i) =>
-    Array.from({length: n+1}, (_, j) => i === 0 ? j : j === 0 ? i : 0)
-  );
-  for (let i = 1; i <= m; i++)
-    for (let j = 1; j <= n; j++)
-      dp[i][j] = a[i-1] === b[j-1] ? dp[i-1][j-1]
-        : 1 + Math.min(dp[i-1][j], dp[i][j-1], dp[i-1][j-1]);
-  return dp[m][n];
-}
-function fmSimilarity(a, b) {
-  const maxLen = Math.max(a.length, b.length);
-  return maxLen === 0 ? 1 : (maxLen - levenshtein(a.toLowerCase(), b.toLowerCase())) / maxLen;
-}
 
 // Returns array of { id, name, acres, timeStart, timeEnd } in application order
 function buildFieldSchedule(fields, globalStart, acresPerHour = 75) {
@@ -452,8 +474,6 @@ function printTicket(form, chemicals, totalAcres, fieldSchedule, orgName, isMetr
       : (calc.partialPerTankRaw > 0 ? calc.partialPerTankRaw : (lessThanOneTank ? calc.totalPerTankRaw : 0));
     const fullFmt = fmtFull(calc.totalPerTankRaw);
     const partFmt = fmtFull(partRaw);
-    const fullLbOz = isDryOzUnit ? fmtDryOzAsLbOz(calc.totalPerTankRaw) : null;
-    const partLbOz = isDryOzUnit ? fmtDryOzAsLbOz(partRaw) : null;
     const useLibContainer = !!chem.containerSize;
     const jug2_5gal = !!(r.jug2_5gal && isOzUnit && !useLibContainer);
     const fullJugs = useLibContainer
@@ -462,8 +482,8 @@ function printTicket(form, chemicals, totalAcres, fieldSchedule, orgName, isMetr
     const partJugs = useLibContainer
       ? (partRaw > 0 ? fmtContainerCount(partRaw, chem) : null)
       : (jug2_5gal && partRaw > 0 ? fmtJugCount(partRaw) : null);
-    return { chem, effRate, fullFmt, partFmt, fullLbOz, partLbOz, calc, roundQtr, isOzUnit, isDryOzUnit, jug2_5gal, fullJugs, partJugs };
-  }).filter(Boolean);
+    return { chem, effRate, fullFmt, partFmt, calc, roundQtr, isOzUnit, isDryOzUnit, jug2_5gal, fullJugs, partJugs };
+  }).filter(Boolean).sort((a, b) => mixStep(a.chem) - mixStep(b.chem));
 
   // Field list rows — no times
   const fieldRows = (form.selectedFields || []).map((f, i) => {
@@ -486,14 +506,8 @@ function printTicket(form, chemicals, totalAcres, fieldSchedule, orgName, isMetr
     ? (!hasPartial ? String(parseFloat(form.tankSize || 0)) : (parseFloat(totalAcres) * calcGpa(form)).toFixed(2))
     : null;
 
-  // Chem rows for when total acres < one full tank — use partial calc (= total acres × rate)
-  // Sort chems in WALES order for mixing sequence
-  const walesOrder2 = ["A","L","E","S","WDG","WP","D"];
+  // resolvedChems is already in WALES order (see mixStep).
   const circleColors2 = { A:"#4a7a20",L:"#2a5c0f",E:"#6a3a00",S:"#1a4a6a",WDG:"#5a3a7a",WP:"#7a3a00",D:"#4a4a00" };
-  const sortByWales2 = (arr) => [...arr].sort((a,b) => {
-    const ai = walesOrder2.indexOf(walesKey(a.chem.formType)); const bi = walesOrder2.indexOf(walesKey(b.chem.formType));
-    return (ai===-1?99:ai) - (bi===-1?99:bi);
-  });
   const colHdr = (isPartial) => `<tr>
     <th style="width:36px;text-align:center;padding:5px 4px;font-size:9px;color:#2a5c0f;background:#e6f5d0;text-transform:uppercase;">Step</th>
     <th style="padding:5px 8px;font-size:9px;color:#2a5c0f;background:#e6f5d0;text-transform:uppercase;">Product</th>
@@ -505,8 +519,7 @@ function printTicket(form, chemicals, totalAcres, fieldSchedule, orgName, isMetr
       Fill to ${target} gal
     </td>
   </tr>`;
-  const buildRows = (chems, amtFn, lbOzFn, jugFn) => {
-    const sorted = sortByWales2(chems);
+  const buildRows = (chems, amtFn, jugFn) => {
     const water = `<tr style="background:#eef6ff">
       <td style="text-align:center;padding:7px 4px"><div style="background:#1a3a6a;color:#fff;font-size:11px;font-weight:900;border-radius:50%;width:24px;height:24px;display:inline-flex;align-items:center;justify-content:center;">1</div></td>
       <td colspan="3" style="padding:7px 10px;font-weight:700;font-size:12px;color:#1a3a6a">
@@ -514,19 +527,18 @@ function printTicket(form, chemicals, totalAcres, fieldSchedule, orgName, isMetr
       </td>
     </tr>`;
     const rowTints = { A:"#f3faf0",L:"#f3faf0",E:"#fdf5f0",S:"#f0f5fa",WDG:"#f5f0fa",WP:"#faf0f0",D:"#f5f5f0" };
-    return water + sorted.map(({ chem, effRate, roundQtr, isOzUnit, isDryOzUnit, ...rest }, i) => {
+    return water + chems.map(({ chem, effRate, roundQtr, isOzUnit, isDryOzUnit, ...rest }, i) => {
       const cc = circleColors2[walesKey(chem.formType)] || "#555";
       const rowBg = rowTints[walesKey(chem.formType)] || "#fff";
       const rateLabel = parseFloat(effRate||0).toFixed(2) + " " + chem.unit + "/ac"
         + (roundQtr && isOzUnit ? " ↑¼gal" : "");
-      const lbOzLine = lbOzFn ? lbOzFn({ chem, effRate, roundQtr, isOzUnit, isDryOzUnit, ...rest }) : null;
+      const stepNote = MIX_STEP_NOTES[mixStep(chem)];
       const jugLine  = jugFn  ? jugFn({ chem, effRate, roundQtr, isOzUnit, isDryOzUnit, ...rest }) : null;
       return `<tr style="background:${rowBg}">
         <td style="text-align:center;padding:8px 4px;border-bottom:1px solid #dde;border-left:3px solid ${cc}"><div style="background:${cc};color:#fff;font-size:11px;font-weight:900;border-radius:50%;width:24px;height:24px;display:inline-flex;align-items:center;justify-content:center;">${i+2}</div></td>
-        <td style="padding:8px 10px;font-weight:700;font-size:12px;border-bottom:1px solid #dde">${chem.name}<div style="font-size:9px;font-weight:400;color:#aaa;margin-top:1px">${rateLabel}</div></td>
+        <td style="padding:8px 10px;font-weight:700;font-size:12px;border-bottom:1px solid #dde">${chem.name}<div style="font-size:9px;font-weight:400;color:#aaa;margin-top:1px">${rateLabel}${stepNote ? ` &middot; <span style="color:#666">${stepNote}</span>` : ""}</div></td>
         <td style="padding:8px 10px;text-align:right;font-size:20px;font-weight:900;border-bottom:1px solid #dde">
           ${amtFn({ chem, effRate, roundQtr, isOzUnit, isDryOzUnit, ...rest })}
-          ${lbOzLine ? `<div style="font-size:10px;font-weight:400;color:#888;margin-top:1px">${lbOzLine}</div>` : ""}
           ${jugLine  ? `<div style="font-size:10px;font-weight:700;color:#7a3a9a;margin-top:1px">${jugLine}</div>` : ""}
         </td>
       </tr>`;
@@ -536,28 +548,24 @@ function printTicket(form, chemicals, totalAcres, fieldSchedule, orgName, isMetr
   const thisLoadChemRows = buildRows(
     resolvedChems,
     ({partFmt,fullFmt}) => `<span style="color:#c05000">${partFmt||fullFmt}</span>`,
-    ({isDryOzUnit,partLbOz,fullLbOz}) => isDryOzUnit ? (partLbOz||fullLbOz) : null,
     ({partJugs,fullJugs}) => partJugs || fullJugs || null
   ) + fillRow2(thisLoadTankGal||"—");
   const fullChemRows = buildRows(
     resolvedChems,
     ({fullFmt}) => `<span style="color:#2a5c0f">${fullFmt}</span>`,
-    ({isDryOzUnit,fullLbOz}) => isDryOzUnit ? fullLbOz : null,
     ({fullJugs}) => fullJugs || null
   ) + fillRow2(form.tankSize||"—");
 
   const partialTankGal  = hasPartial ? (parseFloat(partialAcres) * calcGpa(form)).toFixed(2) : "0";
   const partialChemCompact = hasPartial
-    ? resolvedChems.map(({ chem, effRate, calc, roundQtr, isOzUnit, isDryOzUnit, jug2_5gal, partJugs }, pi) => {
+    ? resolvedChems.map(({ chem, calc, roundQtr, isOzUnit, jug2_5gal, partJugs }, pi) => {
         const amt = roundQtr && isOzUnit
           ? (fmtOzAsDecimalGal(calc.partialPerTankRaw) || "—")
           : fmtTankAmount(calc.partialPerTankRaw, chem.unit);
-        const lbOzSub = isDryOzUnit ? fmtDryOzAsLbOz(calc.partialPerTankRaw) : null;
         return `<tr${pi%2===1?' style="background:#fff8f4;"':''}>
           <td style="padding:3px 6px;font-size:9px;color:#111;border-bottom:1px solid #f0c090">${chem.name}</td>
           <td style="padding:3px 6px;font-size:9px;color:#111;text-align:right;border-bottom:1px solid #f0c090;white-space:nowrap">
             ${amt}
-            ${lbOzSub ? `<div style="font-size:7.5px;color:#888">${lbOzSub}</div>` : ""}
             ${jug2_5gal && partJugs ? `<div style="font-size:7.5px;font-weight:700;color:#7a3a9a">${partJugs}</div>` : ""}
           </td>
         </tr>`;
@@ -606,66 +614,18 @@ function printTicket(form, chemicals, totalAcres, fieldSchedule, orgName, isMetr
     </table>
   </div>`;
 
-  // WALES Mixing Order
-  const walesSteps = [
-    { key:"A",   color:"#4a7a20", label:"ADJUVANTS / SURFACTANTS",         detail:"Add adjuvants, surfactants, or compatibility agents" },
-    { key:"L",   color:"#2a5c0f", label:"LIQUID FLOWABLES / SC / CS",      detail:"Add liquid flowables, suspension concentrates" },
-    { key:"E",   color:"#6a3a00", label:"EMULSIFIABLE CONCENTRATES (EC)",  detail:"Add EC formulations with continuous agitation" },
-    { key:"S",   color:"#1a4a6a", label:"SOLUBLE LIQUIDS (SL)",            detail:"Add soluble liquids and soluble concentrates" },
-    { key:"WDG", color:"#5a3a7a", label:"WATER DISPERSIBLE GRANULES / DF", detail:"Pre-mix WDGs/DFs in small water first, then add" },
-    { key:"WP",  color:"#7a3a00", label:"WETTABLE POWDERS",                detail:"Pre-slurry wettable powders before adding" },
-    { key:"D",   color:"#4a4a00", label:"DRY FLOWABLES",                   detail:"Add dry flowables last" },
-  ];
-  const usedTypes = [...new Set(resolvedChems.map(r => walesKey(r.chem.formType)).filter(Boolean))];
-  const walesRows = walesSteps
-    .filter(s => usedTypes.includes(s.key))
-    .map((s, i) => {
-      const chems = resolvedChems.filter(r => walesKey(r.chem.formType) === s.key);
-      const names = chems.map(r => {
-        const fmtAmt = r.roundQtr && r.isOzUnit
-          ? (fmtOzAsDecimalGal(r.calc.totalPerTankRaw) || "—")
-          : fmtTankAmount(r.calc.totalPerTankRaw, r.chem.unit);
-        const lbOzSub = r.isDryOzUnit ? fmtDryOzAsLbOz(r.calc.totalPerTankRaw) : null;
-        const jugSub  = r.fullJugs || (r.jug2_5gal ? fmtJugCount(r.calc.totalPerTankRaw) : null);
-        return `${r.chem.name} — ${fmtAmt}${lbOzSub ? ` <span style="font-size:9px;color:#888">(${lbOzSub})</span>` : ""}${jugSub ? ` <span style="font-size:9px;font-weight:700;color:#7a3a9a">(${jugSub})</span>` : ""}`;
-      }).join("<br/>");
-      return `<tr>
-        <td style="padding:7px 8px;text-align:center;border-bottom:1px solid #dde;vertical-align:middle;"><div style="background:${s.color};color:#fff;font-size:12px;font-weight:900;border-radius:50%;width:26px;height:26px;display:inline-flex;align-items:center;justify-content:center;">${i+2}</div></td>
-        <td style="padding:7px 8px;border-bottom:1px solid #dde;font-size:12px;font-weight:700;" colspan="2">${names}</td>
-      </tr>`;
-    }).join("");
-  const walesSectionHtml = usedTypes.length ? `
-  <h3 style="background:#1a3a6a;margin-top:14px">WALES MIXING ORDER — FOLLOW THIS SEQUENCE</h3>
-  <table style="width:100%;border-collapse:collapse;border:1.5px solid #b0c8e8;border-top:none;font-size:11px;">
-    <thead><tr style="background:#e8f0ff;">
-      <th style="width:44px;padding:5px 8px;font-size:9px;font-weight:900;color:#1a3a6a;text-transform:uppercase;text-align:center;">Step</th>
-      <th style="padding:5px 8px;font-size:9px;font-weight:900;color:#1a3a6a;text-transform:uppercase;" colspan="2">Mix Step</th>
-    </tr></thead>
-    <tbody>
-      <tr style="background:#f0f8ff;">
-        <td style="padding:7px 8px;text-align:center;border-bottom:1px solid #dde;vertical-align:middle;"><div style="background:#1a3a6a;color:#fff;font-size:12px;font-weight:900;border-radius:50%;width:26px;height:26px;display:inline-flex;align-items:center;justify-content:center;">1</div></td>
-        <td style="padding:7px 8px;border-bottom:1px solid #dde;vertical-align:middle;"><div style="font-size:10px;font-weight:900;color:#1a3a6a;text-transform:uppercase;letter-spacing:.05em;">WATER — Start Here</div><div style="font-size:9px;color:#888;margin-top:1px;">Fill tank ½ full &mdash; begin agitation</td>
-      </tr>
-      ${walesRows}
-      <tr style="background:#e6f5d0;">
-        <td style="padding:7px 8px;text-align:center;vertical-align:middle;"><div style="background:#2a5c0f;color:#fff;font-size:14px;font-weight:900;border-radius:50%;width:26px;height:26px;display:inline-flex;align-items:center;justify-content:center;">✓</div></td>
-        <td style="padding:7px 8px;vertical-align:middle;"><div style="font-size:10px;font-weight:900;color:#2a5c0f;text-transform:uppercase;letter-spacing:.05em;">Fill to ${galDisp(lessThanOneTank ? thisLoadTankGal : (form.tankSize||"0"))}</td>
-      </tr>
-    </tbody>
-  </table>` : "";
-
   // Chem section heading and content depend on scenario
   const chemSectionHtml = lessThanOneTank ? `
   <div style="display:flex;gap:10px;align-items:flex-start;margin-bottom:8px;">
     <div style="flex:3;min-width:0;border-top:3px solid #2a5c0f;border-radius:3px 3px 0 0;">
-      <h3 style="font-size:9px;display:block;border-radius:0;width:100%;">Chemical Mix &mdash; This Load (${acDisp(totalAcres)} &mdash; ${galDisp(thisLoadTankGal)})</h3>
+      <h3 style="font-size:9px;display:block;border-radius:0;width:100%;">Chemical Mix &mdash; WALES Order &mdash; This Load (${acDisp(totalAcres)} &mdash; ${galDisp(thisLoadTankGal)})</h3>
       <table><thead>${colHdr(true)}</thead><tbody>${thisLoadChemRows}</tbody></table>
     </div>
     <div style="flex:1;min-width:0;border-top:3px solid #2a5c0f;border-radius:3px 3px 0 0;">${tankSetupHtml}</div>
   </div>` : `
   <div style="display:flex;gap:10px;align-items:flex-start;margin-bottom:8px;">
     <div style="flex:3;min-width:0;border-top:3px solid #2a5c0f;border-radius:3px 3px 0 0;">
-      <h3 style="font-size:9px;display:block;border-radius:0;width:100%;">Chemical Mix &mdash; Full Tank (${galDisp(form.tankSize)})</h3>
+      <h3 style="font-size:9px;display:block;border-radius:0;width:100%;">Chemical Mix &mdash; WALES Order &mdash; Full Tank (${galDisp(form.tankSize)})</h3>
       <table><thead>${colHdr(false)}</thead><tbody>${fullChemRows}</tbody></table>
     </div>
     <div style="flex:1;min-width:0;border-top:3px solid #2a5c0f;border-radius:3px 3px 0 0;">${tankSetupHtml}</div>
@@ -856,14 +816,12 @@ function printTicket(form, chemicals, totalAcres, fieldSchedule, orgName, isMetr
           const fmt = r.roundQtr && r.isOzUnit
             ? (fmtOzAsDecimalGal(allLoadsOz) || "—")
             : fmtTankAmount(allLoadsOz, r.chem.unit);
-          const lbOzSub = r.isDryOzUnit ? fmtDryOzAsLbOz(allLoadsOz) : null;
           const jugSub  = r.chem.containerSize ? fmtContainerCount(allLoadsOz, r.chem) : (r.jug2_5gal ? fmtJugCount(allLoadsOz) : null);
           return `<tr${ri%2===1?' style="background:#f4f7ff;"':''}>
             <td style="padding:3px 6px;font-size:9px;color:#111;">${r.chem.name}</td>
             <td style="padding:3px 6px;text-align:right;font-size:9px;color:#111;white-space:nowrap;">
               ${fmt}
-              ${lbOzSub ? `<div style="font-size:7.5px;color:#888">${lbOzSub}</div>` : ""}
-              ${jugSub  ? `<div style="font-size:7.5px;font-weight:700;color:#7a3a9a">${jugSub}</div>` : ""}
+                ${jugSub  ? `<div style="font-size:7.5px;font-weight:700;color:#7a3a9a">${jugSub}</div>` : ""}
             </td>
           </tr>`;
         }).join("")}</tbody>
@@ -1369,9 +1327,6 @@ function ChemicalRow({ chem, chemicals, tankSize, galPerAcre, totalAcres, onChan
 
   const tankDisplay    = fmtFull(tankRaw);
   const partialDisplay = partialAc > 0.01 ? fmtPartial(partialRaw) : null;
-  // For dry oz: show lbs+oz conversion as sub-line
-  const dryOzSubline   = isDryOzUnit && tankRaw > 0
-    ? fmtDryOzAsLbOz(tankRaw) : null;
   // Container count — from library containerSize (takes priority) or legacy jug checkbox
   const hasLibraryContainer = !!(selected?.containerSize);
   const containerLabel      = hasLibraryContainer
@@ -1431,7 +1386,7 @@ function ChemicalRow({ chem, chemicals, tankSize, galPerAcre, totalAcres, onChan
           <div style={{ fontSize:10.5, color: t_.mut, marginTop:4 }}>= {parseFloat(galtankLabelRate).toFixed(2)} {baseUnit}/ac</div>
         )}
 
-        {(isOzUnit || dryOzSubline || containerLabel) && (
+        {(isOzUnit || containerLabel) && (
           <div style={{ display:"flex", alignItems:"center", gap:8, marginTop:9, flexWrap:"wrap" }}>
             {isOzUnit && (
               <button onClick={() => onChange("roundQtrGal", !roundQtr)} style={{
@@ -1528,7 +1483,6 @@ function ChemicalRow({ chem, chemicals, tankSize, galPerAcre, totalAcres, onChan
             <div style={{ ...amtLabel, color: t_.mut }}>Full tank</div>
             <div style={{ fontFamily:"'Space Grotesk',monospace", fontWeight:700, color: t_.onGreen, fontSize:20, lineHeight:1.15 }}>{tankDisplay}</div>
             {roundQtr && isOzUnit && tankRaw > 0 && <div style={{ fontSize:10.5, color: t_.mut }}>{Math.round(tankRaw)} oz</div>}
-            {dryOzSubline && <div style={{ fontSize:11, color: t_.mut }}>{dryOzSubline}</div>}
             {containerLabel && <div style={{ fontSize:11, color: t_.mut, fontWeight:600, marginTop:2 }}>📦 {containerLabel}</div>}
             {partialDisplay && (
               <div style={{ marginTop:6, paddingTop:6, borderTop:`1px dashed ${t_.inputLine}` }}>
@@ -1959,6 +1913,8 @@ export default function App() {
   const [nonLicensed,   setNonLicensed]   = useState([]);
   const [tickets,       setTickets]       = useState([]);
   const [cropSeasons,   setCropSeasons]   = useState({});
+  // Crop years (field_crops): null until loaded or when the table isn't there yet.
+  const [fieldCrops,    setFieldCrops]    = useState(null);
   const [view,          setView]          = useState("log"); // open on the Tickets list
   const [expandedTicket, setExpandedTicket] = useState(null);  // ticket id
   const [calcTicketId,  setCalcTicketId]  = useState(null);  // partial-load calculator
@@ -2174,7 +2130,7 @@ export default function App() {
     return !q || [c.name, c.activeIngredient, c.epa].some(v => (v || "").toString().toLowerCase().includes(q));
   };
   const libFieldMatch = f => (!fieldCropFilter || f.crop === fieldCropFilter)
-    && (!libFieldSearch.trim() || (f.name || "").toLowerCase().includes(libFieldSearch.trim().toLowerCase()));
+    && (!libFieldSearch.trim() || `${f.name || ""} ${f.farm || ""}`.toLowerCase().includes(libFieldSearch.trim().toLowerCase()));
   const [showDrop,    setShowDrop]    = useState(false);
   // Filter button above the field picker: narrows the list and map by crop, season,
   // product sprayed and whether a field is already on an open ticket.
@@ -2214,9 +2170,11 @@ export default function App() {
   // loading screen, and an effect that ran then never saw the header and left the
   // 74px guess in place, so the top of each screen sat under the header.
   const headerStopRef          = useRef(null);
+  const headerElRef            = useRef(null);
   const headerRef = useCallback((el) => {
     headerStopRef.current?.();
     headerStopRef.current = null;
+    headerElRef.current = el;
     if (!el) return;
     const measure = () => setHeaderH(el.offsetHeight);
     measure();
@@ -2237,6 +2195,14 @@ export default function App() {
     };
   }, []);
   const [headerH, setHeaderH]  = useState(74);
+  // The header is a different height on each tab (Tickets adds the Tickets | Scouting
+  // row, Library its sub-tabs, Cab neither). The ResizeObserver above only updates
+  // after the new tab has painted, so for a frame the page sat at the old tab's
+  // padding — under the header, then jumping down. Re-measure before paint instead;
+  // setHeaderH bails out when the height hasn't changed.
+  useLayoutEffect(() => {
+    if (headerElRef.current) setHeaderH(headerElRef.current.offsetHeight);
+  }); // eslint-disable-line react-hooks/exhaustive-deps -- every render; settles in one pass
   // The cab fills this slot with the open ticket's header instead of "Cab".
   const [cabHeaderEl,  setCabHeaderEl]  = useState(null);
   const [cabDetailOpen, setCabDetailOpen] = useState(false);
@@ -2254,10 +2220,12 @@ export default function App() {
 
   // Mobile: start each tab (and Library sub-tab) at the top. Otherwise the previous
   // tab's scroll position carries over and the new page opens partway down, with its
-  // first items (e.g. "+ Add chemical") hidden above the fixed header.
-  useEffect(() => {
+  // first items (e.g. "+ Add chemical") hidden above the fixed header. A layout effect,
+  // so the jump happens before the new tab is painted — with a plain effect the new tab
+  // flashed for a frame at the old scroll position and then snapped to the top.
+  useLayoutEffect(() => {
     if (isMobile) window.scrollTo(0, 0);
-  }, [view, libTab]);
+  }, [view, libTab]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Each ticket opened on a phone starts with Notes & photos folded.
   useEffect(() => { setNotesOpen(false); }, [view, editingId]);
@@ -2297,6 +2265,12 @@ export default function App() {
     return JSON.parse(data.result);
   }
 
+  // index.html paints the page the launch-screen colour while the app loads (so
+  // the crawler text there never flashes up); hand the background back once it has.
+  useEffect(() => {
+    if (!authLoading) document.documentElement.classList.remove("js");
+  }, [authLoading]);
+
   // ── Auth effects & handlers
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
@@ -2318,7 +2292,7 @@ export default function App() {
     if (!session) return;
     // Fast path: check for active membership without claiming first (saves one RPC round-trip for existing users)
     supabase.from("org_memberships")
-      .select("org_id, role, organizations(id, name, plan, trial_ends_at, features, unit_system, farm_zip, farm_lat, farm_lng, crops, timezone, posting_contacts)")
+      .select(`org_id, role, organizations(${ORG_COLUMNS})`)
       .eq("user_id", session.user.id)
       .eq("status", "active")
       .limit(1)
@@ -2331,7 +2305,7 @@ export default function App() {
           // No active org — claim pending invites (new user or invite recipient) then re-check
           await supabase.rpc("claim_pending_invites");
           const { data: claimed } = await supabase.from("org_memberships")
-            .select("org_id, role, organizations(id, name, plan, trial_ends_at, features, unit_system, farm_zip, farm_lat, farm_lng, crops, timezone, posting_contacts)")
+            .select(`org_id, role, organizations(${ORG_COLUMNS})`)
             .eq("user_id", session.user.id)
             .eq("status", "active")
             .limit(1)
@@ -2438,7 +2412,47 @@ export default function App() {
     setReiWorking(false);
     if (error) { showToast("Could not create posting link: " + error.message); return; }
     setReiLinks(ls => [data, ...ls]);
-    showToast("Posting link created. Print the poster for the field gate.", "success");
+    showToast("Posting created. Print the poster for the field gate.", "success");
+  };
+
+  // One posting per farm: the window lives on that link and changes in place, so
+  // the printed QR keeps working.
+  const setReiLinkDays = async (id, days) => {
+    const { error } = await supabase.from("rei_links").update({ window_days: days }).eq("id", id);
+    if (error) { showToast("Could not change the window: " + error.message); return; }
+    setReiLinks(ls => ls.map(l => l.id === id ? { ...l, window_days: days } : l));
+    showToast(`Posting now shows the last ${days} days.`, "success");
+  };
+
+  // The database allows one active link per farm, so retire the old one first and
+  // put it back if the new one can't be made — the farm is never left with none.
+  const replaceReiLink = async (old) => {
+    if (!window.confirm(
+      "Replace the posting link?\n\nThe QR code on every poster you have printed will stop working. " +
+      "You will need to print and hang the new poster."
+    )) return;
+    if (!currentOrg?.id || !session?.user?.id) return;
+    setReiWorking(true);
+    const revokedAt = new Date().toISOString();
+    const { error: revErr } = await supabase.from("rei_links").update({ revoked_at: revokedAt }).eq("id", old.id);
+    if (revErr) { setReiWorking(false); showToast("Could not replace the link: " + revErr.message); return; }
+    const { data, error } = await supabase.from("rei_links").insert({
+      org_id: currentOrg.id, token: newReiToken(), window_days: old.window_days, created_by: session.user.id,
+    }).select("id, token, label, window_days, created_at, expires_at, revoked_at").single();
+    if (error) {
+      const { error: undoErr } = await supabase.from("rei_links").update({ revoked_at: null }).eq("id", old.id);
+      setReiWorking(false);
+      if (undoErr) {
+        setReiLinks(ls => ls.map(l => l.id === old.id ? { ...l, revoked_at: revokedAt } : l));
+        showToast("The old link was revoked but no new one could be made. Use Create posting.");
+      } else {
+        showToast("Could not replace the link: " + error.message + " Your current link still works.");
+      }
+      return;
+    }
+    setReiWorking(false);
+    setReiLinks(ls => [data, ...ls.map(l => l.id === old.id ? { ...l, revoked_at: revokedAt } : l)]);
+    showToast("Link replaced. Print the new poster for the field gate.", "success");
   };
 
   const revokeReiLink = async (id) => {
@@ -2454,6 +2468,20 @@ export default function App() {
     const { error } = await supabase.auth.signInWithPassword({ email: authEmail, password: authPassword });
     if (error) setAuthError(error.message);
     setAuthWorking(false);
+  }
+
+  // Make the farm, then read it back: the database sets its plan and 30-day trial,
+  // and without trial_ends_at the new farm would look Pro-locked until a reload.
+  async function createOrganization() {
+    setOrgWorking(true);
+    const name = newOrgName.trim();
+    const { data: orgId, error } = await supabase.rpc("create_organization", { org_name: name });
+    if (error) { alert(error.message); setOrgWorking(false); return; }
+    const { data: org } = await supabase.from("organizations").select(ORG_COLUMNS).eq("id", orgId).maybeSingle();
+    setCurrentOrg(org || { id: orgId, name, plan: "basic" });
+    setUserRole("owner");
+    setShowOrgCreate(false);
+    setOrgWorking(false);
   }
 
   async function handleSignUp() {
@@ -2671,6 +2699,18 @@ export default function App() {
       chatBottomRef.current.scrollIntoView({ behavior: "smooth" });
   }, [chatMessages, chatOpen]);
 
+  // Crop years load on their own, scoped to the org, so the app works the same
+  // before the field_crops migration is applied.
+  useEffect(() => {
+    if (!session || !currentOrg?.id) { setFieldCrops(null); return; }
+    let live = true;
+    loadFieldCrops(supabase, currentOrg.id).then(({ rows, error }) => { if (live) setFieldCrops(error ? null : rows); });
+    return () => { live = false; };
+  }, [session, currentOrg?.id]);
+  const cropIdx = React.useMemo(() => cropYearIndex(fieldCrops || []), [fieldCrops]);
+  // Fields kept separately on one boundary (id → the others on it).
+  const sharedBoundary = React.useMemo(() => sharedBoundaryIndex(fieldLibrary), [fieldLibrary]);
+
   // ── Load all data from Supabase on session change + Realtime subscription
   useEffect(() => {
     if (!session) return;
@@ -2678,7 +2718,7 @@ export default function App() {
     async function loadAll() {
       setDbLoading(true);
       const [f, c, p, e, la, nla, t, cs] = await Promise.all([
-        supabase.from("fields").select("*, boundary_geojson").order("name"),
+        supabase.from("fields").select("*, boundary_geojson, boundary_acres").order("name"),
         supabase.from("chemicals").select("*").order("name"),
         supabase.from("pests").select("*").order("name"),
         supabase.from("equipment").select("*").order("name"),
@@ -2768,10 +2808,16 @@ export default function App() {
   const isFallowCrop = (c) => /^fallow$/i.test(c || "");
   const isOffSeason  = (c) => !!c && !isFallowCrop(c) && (cropSeasons[c] || "in_season") !== "in_season";
   const offSeasonCrops = [...new Set(fieldLibrary.map(f => f.crop).filter(isOffSeason))];
-  const siteForField = (field) => !field.crop ? "" : isOffSeason(field.crop) ? fallowCrop : field.crop;
+  // Crop years: a field whose crop was marked harvested, with nothing planted since,
+  // also counts as fallow (it keeps that crop as its library crop until the new one is planted).
+  const harvestedNow = (field) => !!field?.crop && !isFallowCrop(field.crop) && cropIdx.fallowNow(field.id);
+  const fallowFieldIds = fieldLibrary.filter(harvestedNow).map(f => f.id);
+  const siteForField = (field) => !field.crop ? "" : (isOffSeason(field.crop) || harvestedNow(field)) ? fallowCrop : field.crop;
   const fieldMatchesSite = (field, site) => !!site && (isFallowCrop(site)
-    ? (isFallowCrop(field.crop) || isOffSeason(field.crop))
-    : field.crop === site);
+    ? (isFallowCrop(field.crop) || isOffSeason(field.crop) || harvestedNow(field))
+    : field.crop === site && !harvestedNow(field));
+  // Herbicide tolerances a field starts with for a crop (same defaults as adding a field).
+  const traitsFor = (crop) => (NON_GMO_CROPS.includes(crop) || GRAIN_SORGHUM_CROPS.includes(crop)) ? ["non-gmo"] : [];
   const SEASON_LABEL = { pre_season: "pre-season", post_harvest: "post-harvest" };
 
   // The ticket's crop/site comes from its fields: each field's library crop, or Fallow
@@ -2871,7 +2917,7 @@ export default function App() {
       const crop = f.crop || form.crop || "";
       const fHasGMOTrait = (f.traits || []).some(k => GRAIN_GMO_TRAITS.includes(k));
       const defaultTraits = (NON_GMO_CROPS.includes(f.crop) || (GRAIN_SORGHUM_CROPS.includes(f.crop) && !fHasGMOTrait)) ? ["non-gmo"] : [];
-      return { name: f.name, crop, traits: f.traits || defaultTraits, season: cropSeasons[crop] || "in_season" };
+      return { name: f.name, crop, traits: f.traits || defaultTraits, season: harvestedNow(f) ? "post_harvest" : (cropSeasons[crop] || "in_season") };
     }).filter(Boolean);
     if (!filledRows.length || !fieldsWithTraits.length) { setAiCropSafety(null); return; }
     if (cropSafetyDebounceRef.current) clearTimeout(cropSafetyDebounceRef.current);
@@ -2885,7 +2931,7 @@ export default function App() {
       } catch { setAiCropSafety(null); }
       finally { setAiCropSafetyLoading(false); }
     }, 800);
-  }, [chemIdKey, fieldKey, form.crop, JSON.stringify(cropSeasons)]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [chemIdKey, fieldKey, form.crop, JSON.stringify(cropSeasons), fallowFieldIds.join(",")]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Debounced adjuvant recommendation — fires only when the set of chemicals changes
   useEffect(() => {
@@ -3111,6 +3157,18 @@ export default function App() {
     if (error) console.error("Failed to save actual time:", error);
   };
 
+  // Several weather values for one field in a single update, so saving one can't
+  // overwrite another from a stale copy of the schedule.
+  const saveFieldWeather = async (ticket, fieldIdx, patch) => {
+    const updatedSchedule = (ticket.fieldSchedule || []).map((fs, i) =>
+      i === fieldIdx ? { ...fs, fieldWeather: { ...(fs.fieldWeather || {}), ...patch } } : fs);
+    setTickets(prev => prev.map(t => t.id === ticket.id ? { ...t, fieldSchedule: updatedSchedule } : t));
+    const { error } = await supabase.from("tickets")
+      .update({ field_schedule: updatedSchedule })
+      .eq("id", ticket.id);
+    if (error) console.error("Failed to save field weather:", error);
+  };
+
   const saveFieldSchedule = async (ticketId, updatedSchedule) => {
     // Auto-transition queue_status based on schedule state
     const ticket = tickets.find(t => t.id === ticketId);
@@ -3213,7 +3271,7 @@ export default function App() {
     });
     if (error) { showToast("Merge failed: " + error.message); setFieldMerging(false); return; }
     // Refresh field library to get updated boundary_geojson
-    const { data } = await supabase.from("fields").select("*, boundary_geojson").order("name");
+    const { data } = await supabase.from("fields").select("*, boundary_geojson, boundary_acres").order("name");
     if (data) setFieldLibrary(data.map(x => ({ ...x, traits: x.traits || [] })));
     setFieldMergeIds(new Set());
     setFieldMergeName("");
@@ -3251,17 +3309,7 @@ export default function App() {
   };
 
   // ── Field Manager
-  const fieldFileRef = useRef();
-  const fieldImportRef = useRef();
-  const [csvStage,      setCsvStage]      = useState("idle");
-  const [csvHeaders,    setCsvHeaders]    = useState([]);
-  const [csvRows,       setCsvRows]       = useState([]);
-  const [csvColMap,     setCsvColMap]     = useState({ nameCol:"", acresCol:"", cropCol:"", latCol:"", lngCol:"", coordCol:"" });
-  const [csvImporting,  setCsvImporting]  = useState(false);
-  const [csvSelected,   setCsvSelected]   = useState(new Set()); // row indices checked for merge
-  const [csvMergeGroups,setCsvMergeGroups]= useState([]);        // [{name, indices, acres}]
-  const [csvMergeName,  setCsvMergeName]  = useState("");        // name being chosen for pending merge
-  const [csvCropMap,    setCsvCropMap]    = useState({});        // { rawCropName: resolvedCropName }
+  const fieldImporter = useRef();
   const [fieldMergeIds, setFieldMergeIds] = useState(new Set()); // field IDs selected to merge
   const [fieldMergeName,setFieldMergeName]= useState("");
   const [fieldMergeKeepId,setFieldMergeKeepId] = useState(null);
@@ -3274,288 +3322,8 @@ export default function App() {
   const [editFieldDraft,       setEditFieldDraft]       = useState({});
   const [copyBoundaryTargetId, setCopyBoundaryTargetId] = useState(null);
   const [boundarySearch,       setBoundarySearch]       = useState("");
-  const [fmFillMissingOnly,    setFmFillMissingOnly]    = useState(false);
   const [fieldReorderMode,     setFieldReorderMode]     = useState(false);
-  const [fmReviewMode,         setFmReviewMode]         = useState("table"); // "table" | "map"
-  const [fmDropState,          setFmDropState]          = useState(null);    // { fmid, search } — open dropdown
-  const [fmAvailCols,          setFmAvailCols]          = useState([]);
-  const [fmColMap,             setFmColMap]             = useState({ nameCol:"", idCol:"", farmCol:"", cropCol:"" });
-
-  // ── Shapefile importer state
-  const [fmStage,       setFmStage]       = useState("upload"); // "upload" | "review" | "result"
-  const [fmParsing,     setFmParsing]     = useState(false);
-  const [fmParseError,  setFmParseError]  = useState("");
-  const [fmFeatures,    setFmFeatures]    = useState([]);       // parsed GeoJSON features
-  const [fmMatches,     setFmMatches]     = useState({});       // keyed by FLD_FMID → { status, fieldId, confirmed }
-  const [fmImporting,   setFmImporting]   = useState(false);
-  const [fmImportError, setFmImportError] = useState("");
-  const [fmResult,      setFmResult]      = useState(null);     // { updated, created, rows }
-  const fmFileRef = useRef();
-
-  // Robust CSV line parser — handles quoted fields containing commas, escaped quotes
-  const parseCSVLine = (line) => {
-    const result = []; let cur = "", inQ = false;
-    for (let i = 0; i < line.length; i++) {
-      const c = line[i];
-      if (c === '"') { if (inQ && line[i+1] === '"') { cur += '"'; i++; } else inQ = !inQ; }
-      else if (c === ',' && !inQ) { result.push(cur.trim()); cur = ""; }
-      else cur += c;
-    }
-    result.push(cur.trim());
-    return result;
-  };
-
-  // Strip $, commas, % and parse to float
-  const parseNum = (s) => {
-    const n = parseFloat(String(s||"").replace(/[$,%\s]/g,"").replace(/,/g,""));
-    return isNaN(n) ? null : n;
-  };
-
-  // Parse a combined "lat, lng" / "lat lng" / "lat/lng" column into {lat, lng}
-  const parseCombinedCoord = (val) => {
-    const s = String(val||"").replace(/[()[\]]/g,"").trim();
-    const parts = s.split(/[,;\s/|]+/).map(x => x.trim()).filter(Boolean);
-    if (parts.length >= 2) {
-      const lat = parseFloat(parts[0]), lng = parseFloat(parts[1]);
-      if (!isNaN(lat) && !isNaN(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180)
-        return { lat, lng };
-    }
-    return null;
-  };
-
-  // Shapefile (.zip) import. Lives at App scope (not inside the importer card) because
-  // the always-mounted file input that the mobile sheet triggers needs to reach it.
-  const handleFmZip = async (file) => {
-    if (!file) return;
-    setFmParsing(true); setFmParseError("");
-    try {
-      const zip = await JSZip.loadAsync(file);
-      const shpEntry = Object.values(zip.files).find(f => f.name.toLowerCase().endsWith(".shp"));
-      const dbfEntry = Object.values(zip.files).find(f => f.name.toLowerCase().endsWith(".dbf"));
-      if (!shpEntry || !dbfEntry) throw new Error("No .shp / .dbf found in zip.");
-      const [shpBuf, dbfBuf] = await Promise.all([
-        shpEntry.async("arraybuffer"),
-        dbfEntry.async("arraybuffer"),
-      ]);
-      const features = [];
-      const source = await shapefile.open(shpBuf, dbfBuf);
-      let result = await source.read();
-      while (!result.done) { features.push(result.value); result = await source.read(); }
-
-      const firstProps = features[0]?.properties || {};
-      const cols = Object.keys(firstProps);
-
-      // Auto-detect which column serves each role
-      const detect = (...candidates) => candidates.find(c => cols.includes(c)) || "";
-      const detected = {
-        nameCol: detect("FLD_NM","NAME","Field Name","FieldName","FIELD_NAME","FIELD_NM","Name","label","Label","FIELDNAME","name"),
-        idCol:   detect("FLD_FMID","FIELD_ID","FieldId","GlobalID","GLOBALID","FID","ID","field_id"),
-        farmCol: detect("FARM_NM","FARM_NAME","FarmName","Farm","FARMNAME","farm_name","Farm Name","FARM"),
-        cropCol: detect("CROP_CYCLE","CROP","Crop","Year","YEAR","Season","SEASON","CropYear","crop"),
-      };
-
-      setFmFeatures(features);
-      setFmColMap(detected);
-
-      if ("FLD_FMID" in firstProps) {
-        // FarmMobile format — skip mapping, build match state and go straight to review
-        const ms = {};
-        features.forEach(feat => {
-          const fmid = feat.properties.FLD_FMID;
-          const name = feat.properties.FLD_NM || "";
-          if (!fmid) return;
-          const byFmid = fieldLibrary.find(f => f.fmid && f.fmid === fmid);
-          if (byFmid) { ms[fmid] = { status:"auto", fieldId: byFmid.id, confirmed: true }; return; }
-          const byName = fieldLibrary.find(f => f.name.toLowerCase() === name.toLowerCase());
-          if (byName) { ms[fmid] = { status:"auto", fieldId: byName.id, confirmed: true }; return; }
-          let best = null, bestScore = 0;
-          fieldLibrary.forEach(f => { const s = fmSimilarity(name, f.name); if (s > bestScore) { bestScore = s; best = f; } });
-          ms[fmid] = best && bestScore >= 0.8
-            ? { status:"suggested", fieldId: best.id, confirmed: false }
-            : { status:"unmatched", fieldId: "__new__", confirmed: false };
-        });
-        setFmMatches(ms);
-        setFmStage("review");
-      } else {
-        // Unknown format — show column mapping stage
-        setFmAvailCols(cols);
-        setFmStage("mapping");
-      }
-    } catch (err) {
-      setFmParseError("Parse error: " + err.message);
-    } finally {
-      setFmParsing(false);
-      if (fmFileRef.current) fmFileRef.current.value = "";
-    }
-  };
-
-  // Mobile: the add-field sheet only handles picking the file. When an import moves
-  // on to column mapping / review, close the sheet so its card (rendered in the
-  // Fields view) is visible. Declared after fmStage / csvStage to avoid a TDZ.
-  useEffect(() => {
-    if (!isMobile) return;
-    if (["mapping", "review"].includes(fmStage) || ["mapping", "review"].includes(csvStage)) {
-      setAddFieldOpen(false);
-      window.scrollTo({ top: 0, behavior: "smooth" });
-    }
-  }, [isMobile, fmStage, csvStage]);
-
-  // One import box for the Fields screen. Boundaries and spreadsheets used to be
-  // two cards asking the same question, and you had to know which kind of file you
-  // had before you could start. The extension decides instead; both importers keep
-  // their own handler and their own mapping flow from there.
-  const handleFieldImportFile = (file) => {
-    if (!file) return;
-    const name = (file.name || "").toLowerCase();
-    if (/\.(csv|txt)$/.test(name))     return handleFieldCSV({ target: { files: [file], value: "" } });
-    if (/\.(zip|shp|dbf)$/.test(name)) return handleFmZip(file);
-    showToast("That file can't be imported — use a zipped shapefile (.zip) or a .csv.");
-  };
-
-  const handleFieldCSV = (e) => {
-    const file = e.target.files[0]; if (!file) return;
-    const reader = new FileReader();
-    reader.onload = (ev) => {
-      // Strip UTF-8 BOM if present
-      const text = ev.target.result.replace(/^﻿/, "");
-      const lines = text.split(/\r?\n/).filter(l => l.trim());
-      if (lines.length < 2) { showToast("CSV needs at least a header row and one data row."); return; }
-
-      const headers = parseCSVLine(lines[0]).map(h => h.replace(/^"|"$/g,"").trim());
-      const rows = lines.slice(1)
-        .map(line => {
-          const parts = parseCSVLine(line);
-          const obj = {};
-          headers.forEach((h, i) => { obj[h] = (parts[i] || "").replace(/^"|"$/g, "").trim(); });
-          return obj;
-        })
-        .filter(r => Object.values(r).some(v => v)); // skip blank rows
-
-      if (!rows.length) { showToast("No data rows found."); return; }
-
-      // Auto-detect columns
-      const find = (...terms) => {
-        const lowerH = headers.map(h => h.toLowerCase());
-        return headers.find((_, i) => terms.some(t => lowerH[i].includes(t))) || "";
-      };
-      const detected = {
-        nameCol:  find("field name","fieldname","name","tract","field","parcel"),
-        acresCol: find("acres","area","acreage","size"),
-        cropCol:  find("crop","commodity","crop type","croptype","planted"),
-        latCol:   find("latitude"," lat ","y_coord"),
-        lngCol:   find("longitude"," lng ","long","x_coord"),
-        // combined lat/lng column (e.g. "26.4483, -97.9014")
-        coordCol: find("coord","coordinates","location","gps","latlong","lat/long","lat,long"),
-      };
-
-      setCsvHeaders(headers);
-      setCsvRows(rows);
-      setCsvColMap(detected);
-      setCsvMergeGroups([]);
-      setCsvSelected(new Set());
-      setCsvCropMap({});
-      setCsvStage("mapping");
-    };
-    reader.readAsText(file);
-    e.target.value = "";
-  };
-
-  const runCSVImport = async () => {
-    if (!csvColMap.nameCol) return;
-    setCsvImporting(true);
-    let addedCount = 0, updatedCount = 0, skippedCount = 0;
-    const toAdd = [], toUpdate = [];
-    // id is now assigned by the fields_id_seq sequence — don't set it manually
-
-    // Build effective rows: merge groups collapsed to one entry, others as-is
-    const mergedIndices = new Set(csvMergeGroups.flatMap(g => g.indices));
-    const effectiveRows = [
-      ...csvMergeGroups.map(g => ({
-        _merged: true,
-        _name: g.name,
-        _acres: g.acres,
-        _lat: null, _lng: null,
-        _crop: csvColMap.cropCol
-          ? csvRows[g.indices[0]]?.[csvColMap.cropCol]?.trim() || ""
-          : "",
-      })),
-      ...csvRows
-        .map((row, i) => ({ ...row, _rowIdx: i }))
-        .filter(row => !mergedIndices.has(row._rowIdx)),
-    ];
-
-    effectiveRows.forEach((row) => {
-      let name, acres, crop, lat, lng;
-
-      if (row._merged) {
-        name = row._name; acres = row._acres; crop = row._crop; lat = null; lng = null;
-      } else {
-        name  = row[csvColMap.nameCol]?.trim();
-        acres = csvColMap.acresCol ? parseNum(row[csvColMap.acresCol]) : null;
-        const rawCrop = csvColMap.cropCol ? row[csvColMap.cropCol]?.trim() || "" : "";
-        crop = rawCrop ? (csvCropMap[rawCrop] ?? rawCrop) : "";
-        // Separate or combined coordinate columns
-        if (csvColMap.coordCol) {
-          const c = parseCombinedCoord(row[csvColMap.coordCol]);
-          lat = c?.lat ?? null; lng = c?.lng ?? null;
-        } else {
-          lat = csvColMap.latCol ? parseNum(row[csvColMap.latCol]) : null;
-          lng = csvColMap.lngCol ? parseNum(row[csvColMap.lngCol]) : null;
-        }
-      }
-
-      const existing = fieldLibrary.find(f => f.name.toLowerCase() === name.toLowerCase());
-      if (existing) {
-        const patch = { ...existing };
-        if (acres != null) patch.acres = acres;
-        if (crop) patch.crop = crop;
-        if (lat != null && lng != null) { patch.centroid_lat = lat; patch.centroid_lng = lng; }
-        toUpdate.push(patch);
-        updatedCount++;
-      } else {
-        const rec = { name, acres: acres ?? 0, crop, traits: [] };
-        if (lat != null && lng != null) { rec.centroid_lat = lat; rec.centroid_lng = lng; }
-        toAdd.push(rec);
-        addedCount++;
-      }
-    });
-
-    try {
-      if (toAdd.length) {
-        const { data: inserted, error } = await supabase.from("fields")
-          .insert(toAdd.map(a => fieldForWrite({ ...a, user_id: session.user.id, org_id: currentOrg?.id })))
-          .select("*, boundary_geojson");
-        if (error) { showToast("Import error: " + error.message); return; }
-        // Replace toAdd entries with the DB-assigned IDs
-        if (inserted) toAdd.splice(0, toAdd.length, ...inserted.map(x => ({ ...x, traits: x.traits || [] })));
-      }
-      for (const f of toUpdate) {
-        await supabase.from("fields")
-          .update(fieldForWrite(f)).eq("id", f.id).eq("org_id", currentOrg.id);
-      }
-      setFieldLibrary(prev => {
-        const map = new Map(prev.map(f => [f.id, f]));
-        toUpdate.forEach(f => map.set(f.id, f));
-        toAdd.forEach(f => map.set(f.id, f));
-        return Array.from(map.values());
-      });
-      setCsvStage("idle");
-      setCsvRows([]);
-      setCsvHeaders([]);
-      setCsvMergeGroups([]);
-      setCsvSelected(new Set());
-
-      // Auto-add any new crops from the import that aren't in the org crop list
-      const importedCrops = [...new Set(
-        [...toAdd, ...toUpdate].map(f => f.crop?.trim()).filter(Boolean)
-      )];
-      const newCrops = importedCrops.filter(c => !orgCrops.includes(c));
-      if (newCrops.length) await saveOrgCrops([...orgCrops, ...newCrops]);
-
-      showToast(`✓ ${addedCount} added, ${updatedCount} updated${skippedCount ? `, ${skippedCount} skipped` : ""}${newCrops.length ? ` · ${newCrops.length} new crop${newCrops.length>1?"s":""} added to your list` : ""}.`, "success");
-    } finally { setCsvImporting(false); }
-  };
-
+  const [driftOpen,            setDriftOpen]            = useState(false);
   const addManualField = async () => {
     if (!newField.name || !newField.acres) return alert("Field name and acres are required.");
     const hasGMOTrait = (newField.traits || []).some(k => GRAIN_GMO_TRAITS.includes(k));
@@ -3570,6 +3338,7 @@ export default function App() {
     if (error) { showToast("Failed to save field: " + error.message); return; }
     setFieldLibrary(fl => [...fl, { ...rec, id: data.id }]);
     setNewField({ name:"", acres:"", crop:"", traits:[] });
+    if (cropIdx.started) recordThisYearsCrop(data.id, rec.crop, "planted");
   };
   // Library deletes are immediate and permanent, so ask first (tickets and members already do).
   const confirmDelete = (name, what) =>
@@ -3581,8 +3350,20 @@ export default function App() {
       if (error) showToast("Failed to delete field: " + error.message);
     });
   };
+  // Crop years: a crop typed on the field itself is the crop in the ground this year.
+  // It goes on this year's latest row; last year's row keeps last year's crop.
+  const recordThisYearsCrop = async (fieldId, crop, status) => {
+    const year = cropIdx.currentYear;
+    const row = cropIdx.currentRow(fieldId);
+    const rec = { org_id: currentOrg?.id, field_id: fieldId, crop_year: year, seq: row?.seq || 1,
+      crop: (crop || "").trim() || null, status: (crop || "").trim() ? status : "planned" };
+    const { error } = await supabase.from("field_crops").upsert(rec, { onConflict: "field_id,crop_year,seq" });
+    if (error) { showToast("Field saved, but its crop year wasn't: " + error.message); return; }
+    const { rows } = await loadFieldCrops(supabase, currentOrg?.id);
+    setFieldCrops(rows);
+  };
   // Strip computed columns that PostgREST can't write back to the fields table
-  const fieldForWrite = ({ boundary_geojson, ...rest }) => rest; // eslint-disable-line no-unused-vars
+  const fieldForWrite = ({ boundary_geojson, boundary_acres, ...rest }) => rest; // eslint-disable-line no-unused-vars
 
   const copyBoundary = async (sourceId) => {
     const { error } = await supabase.rpc("copy_field_boundary", {
@@ -3619,7 +3400,10 @@ export default function App() {
 
   const saveFieldEdit = () => {
     if (!editFieldDraft.name || !editFieldDraft.acres) return alert("Field name and acres are required.");
-    const updated = { ...editFieldDraft, acres: parseFloat(editFieldDraft.acres) };
+    const before = fieldLibrary.find(f => f.id === editFieldDraft.id);
+    // Acres typed by hand are marked, so the library shows them as edited.
+    const updated = { ...editFieldDraft, acres: parseFloat(editFieldDraft.acres), ...acresEditMark(before, editFieldDraft) };
+    if (cropIdx.started && (before?.crop || "") !== (updated.crop || "")) recordThisYearsCrop(updated.id, updated.crop, "planted");
     setFieldLibrary(fl => fl.map(f => f.id === updated.id ? updated : f));
     supabase.from("fields").upsert(fieldForWrite({ ...updated, user_id: session.user.id, org_id: currentOrg?.id })).then(({ error }) => {
       if (error) showToast("Failed to update field: " + error.message);
@@ -3696,81 +3480,112 @@ export default function App() {
     reader.readAsDataURL(file);
   };
 
-  const handleChemCSV = (e) => {
+  // Chemical list import, in two steps: read the file and show what it will do
+  // (chemPreview), then write on Import. Columns are found by their headers,
+  // so a distributor's export works without rearranging it into the template.
+  const [chemPreview, setChemPreview] = useState(null);
+  const handleChemCSV = async (e) => {
     const file = e.target.files[0]; if (!file) return;
-    const reader = new FileReader();
-    reader.onload = (ev) => {
-      const rows = parseCSV(ev.target.result);
-      // Columns: ID, Chemical Name, EPA #, REI, Unit, Formulation Type, Container Size,
-      // Active Ingredient, Price, Price Unit. The leading ID column is optional — a list
-      // without it still imports. Columns after Price Unit (supplier, invoice…) are ignored.
-      const hasId = (rows[0]?.[0] || "").trim().toLowerCase() === "id";
-      let addedCount = 0, updatedCount = 0, skipped = 0, epaChanged = 0, priced = 0;
-      const badPrices = [];
-      const recs = [];
-      rows.slice(1).forEach(cols => {
-        const [name, epa, rei, unit, formType, containerSize, activeIngredient, price, priceUnit] =
-          (hasId ? cols.slice(1) : cols).map(v => (v ?? "").trim());
-        // Only the name is required: adjuvants legitimately have no EPA # or REI.
-        if (!name) { skipped++; return; }
-        const rawId = hasId ? parseInt(cols[0], 10) : NaN;
-        // Match by id, else by exact name. Never by EPA alone — some products share one.
-        const match = (!isNaN(rawId) && chemicals.find(c => c.id === rawId))
-          || chemicals.find(c => c.name?.trim().toLowerCase() === name.toLowerCase())
-          || null;
-        if (match?.epa && epa && match.epa.trim().toLowerCase() !== epa.toLowerCase()) epaChanged++;
-        const recUnit = unit || match?.unit || "oz";
-        const recForm = formType || match?.formType || "L";
-        let newPrice = priceToBasis(price, priceUnit, { unit: recUnit, formType: recForm });
-        if (newPrice === undefined) { badPrices.push(name); newPrice = null; }
-        if (newPrice != null) priced++;
-        recs.push({
-          // New products get no id here: the database assigns it on insert.
-          ...(match ? { id: match.id } : {}),
-          name,
-          epa:  epa  || match?.epa || "NA",
-          rei:  rei  || match?.rei || "",
-          unit: recUnit,
-          formType: recForm,
-          containerSize: containerSize ? parseFloat(containerSize) : (match?.containerSize ?? null),
-          // A blank cell never wipes an existing value — this list gets filled in over several passes.
-          activeIngredient: activeIngredient || match?.activeIngredient || "",
-          // Price follows the same rule; a $/oz invoice price is converted to $/gal.
-          price:  newPrice ?? match?.price ?? null,
-          // Not a CSV column: keep what the library already has, or the upsert blanks it.
-          sdsUrl: match?.sdsUrl || "",
-        });
-        match ? updatedCount++ : addedCount++;
-      });
-      const updates = recs.filter(r => r.id != null);
-      const adds    = recs.filter(r => r.id == null);
-      const toRow = (a) => {
-        const { formType: ft, containerSize: cs, activeIngredient: ai, sdsUrl: sds, ...rest } = a;
-        return { ...rest, form_type: ft, container_size: cs ?? null, active_ingredient: ai?.trim() || null, sds_url: sds?.trim() || null, user_id: session.user.id, org_id: currentOrg?.id };
-      };
-      if (updates.length) {
-        setChemicals(prev => {
-          const byId = new Map(updates.map(r => [r.id, r]));
-          return prev.map(c => byId.get(c.id) || c);
-        });
-        supabase.from("chemicals").upsert(updates.map(toRow)).then(({ error }) => {
-          if (error) showToast("Failed to import chemicals: " + error.message);
-        });
-      }
-      if (adds.length) {
-        // Added products join the library from the rows the database returns, so each
-        // one carries the id it was actually given.
-        supabase.from("chemicals").insert(adds.map(toRow)).select("*").then(({ data: added, error }) => {
-          if (error) { showToast("Failed to import chemicals: " + error.message); return; }
-          setChemicals(prev => prev.concat((added || []).map(ch => ({ ...ch, formType: ch.form_type || ch.formType || "L", containerSize: ch.container_size ?? ch.containerSize ?? null, activeIngredient: ch.active_ingredient ?? ch.activeIngredient ?? "", sdsUrl: ch.sds_url ?? ch.sdsUrl ?? "" }))));
-        });
-      }
-      setChemUpMsg(`✓ ${updatedCount} updated, ${addedCount} added${priced ? `, ${priced} priced` : ""}${epaChanged ? `, ${epaChanged} EPA # changed` : ""}${skipped ? `, ${skipped} skipped` : ""}.`);
-      if (badPrices.length) showToast(`Price not loaded for ${badPrices.join(", ")}: its Price Unit doesn't fit the product (use gal or oz for liquids, lb or dry oz for dry).`);
-      setTimeout(() => setChemUpMsg(""), badPrices.length ? 8000 : 4000);
-    };
-    reader.readAsText(file);
     e.target.value = "";
+    let rows;
+    try { rows = await readTableRows(file); }
+    catch (err) { showToast(err.message); return; }
+    const { headerRow, map, positional } = detectChemColumns(rows);
+    const cell = (cols, role) => map[role] == null ? "" : String(cols[map[role]] ?? "").trim();
+    const FORMS = ["L","SC","CS","E","EC","S","WDG","WP","D","A"];
+    const unitOf = (u) => {
+      const n = u.toLowerCase().replace(/[^a-z ]/g, "").trim();
+      return ["oz", "fl oz", "floz", "fluid oz", "fluid ounce", "fluid ounces", "ounce", "ounces"].includes(n) ? "oz"
+        : ["dry oz", "dryoz", "dry ounce", "dry ounces"].includes(n) ? "dry oz"
+        : ["lb", "lbs", "pound", "pounds"].includes(n) ? "lb" : "";
+    };
+    let skipped = 0, epaChanged = 0, priced = 0;
+    const badPrices = [];
+    const recs = [];
+    const seen = new Set();
+    rows.slice(headerRow + 1).forEach(cols => {
+      const name = cell(cols, "name");
+      // Only the name is required: adjuvants legitimately have no EPA # or REI.
+      if (!name) { skipped++; return; }
+      // The same product listed twice (an invoice with two deliveries): first row wins.
+      if (seen.has(name.toLowerCase())) return;
+      seen.add(name.toLowerCase());
+      const epa = cell(cols, "epa"), rei = cell(cols, "rei").replace(/\s*(hours?|hrs?|h)\s*$/i, "");
+      const unit = unitOf(cell(cols, "unit")), formRaw = cell(cols, "formType").toUpperCase();
+      const formType = FORMS.includes(formRaw) ? formRaw : "";
+      const containerSize = parseFloat(cell(cols, "containerSize").replace(/[^0-9.]/g, "")) || null;
+      const activeIngredient = cell(cols, "activeIngredient");
+      const rawId = parseInt(cell(cols, "id"), 10);
+      // Match by id, else by exact name. Never by EPA alone — some products share one.
+      // An id only counts when the name or EPA # agrees too: another system's own
+      // "ID" column (1, 2, 3…) would otherwise overwrite unrelated BoomLog products.
+      const sameName = (c) => c.name?.trim().toLowerCase() === name.toLowerCase();
+      const byId = !isNaN(rawId) && chemicals.find(c => c.id === rawId);
+      const match = (byId && (sameName(byId) || (epa && byId.epa && byId.epa.trim().toLowerCase() === epa.toLowerCase())) ? byId : null)
+        || chemicals.find(sameName)
+        || null;
+      if (match?.epa && epa && match.epa.trim().toLowerCase() !== epa.toLowerCase()) epaChanged++;
+      const recUnit = unit || match?.unit || "oz";
+      const recForm = formType || match?.formType || "L";
+      let newPrice = priceToBasis(cell(cols, "price"), cell(cols, "priceUnit"), { unit: recUnit, formType: recForm });
+      if (newPrice === undefined) { badPrices.push(name); newPrice = null; }
+      if (newPrice != null) priced++;
+      const rec = {
+        // New products get no id here: the database assigns it on insert.
+        ...(match ? { id: match.id } : {}),
+        name,
+        epa:  epa  || match?.epa || "NA",
+        rei:  rei  || match?.rei || "",
+        unit: recUnit,
+        formType: recForm,
+        containerSize: containerSize ?? (match?.containerSize ?? null),
+        // A blank cell never wipes an existing value — this list gets filled in over several passes.
+        activeIngredient: activeIngredient || match?.activeIngredient || "",
+        price:  newPrice ?? match?.price ?? null,
+        // Not an import column: keep what the library already has, or the upsert blanks it.
+        sdsUrl: match?.sdsUrl || "",
+      };
+      // What changes, for the preview.
+      const changed = !match ? [] : [
+        ["EPA #", match.epa, rec.epa], ["REI", match.rei, rec.rei], ["Unit", match.unit, rec.unit], ["Form", match.formType, rec.formType],
+        ["Container", match.containerSize, rec.containerSize], ["Active ingredient", match.activeIngredient, rec.activeIngredient],
+        ["Price", parsePrice(match.price), parsePrice(rec.price)],
+      ].filter(([, a, b]) => String(a ?? "").trim() !== String(b ?? "").trim()).map(([k]) => k);
+      recs.push({ rec, isNew: !match, changed });
+    });
+    const header = positional ? [] : Object.entries(map).map(([role, i]) => `${CHEM_ROLE_LABELS[role]} ← ${rows[headerRow][i]}`);
+    setChemPreview({ fileName: file.name, recs, header, positional, skipped, epaChanged, priced, badPrices });
+  };
+
+  const commitChemImport = () => {
+    const p = chemPreview; if (!p) return;
+    const live = p.recs.filter(x => x.isNew || x.changed.length).map(x => x.rec);
+    const updates = live.filter(r => r.id != null);
+    const adds    = live.filter(r => r.id == null);
+    const toRow = (a) => {
+      const { formType: ft, containerSize: cs, activeIngredient: ai, sdsUrl: sds, ...rest } = a;
+      return { ...rest, form_type: ft, container_size: cs ?? null, active_ingredient: ai?.trim() || null, sds_url: sds?.trim() || null, user_id: session.user.id, org_id: currentOrg?.id };
+    };
+    if (updates.length) {
+      setChemicals(prev => {
+        const byId = new Map(updates.map(r => [r.id, r]));
+        return prev.map(c => byId.get(c.id) || c);
+      });
+      supabase.from("chemicals").upsert(updates.map(toRow)).then(({ error }) => {
+        if (error) showToast("Failed to import chemicals: " + error.message);
+      });
+    }
+    if (adds.length) {
+      // Added products join the library from the rows the database returns, so each
+      // one carries the id it was actually given.
+      supabase.from("chemicals").insert(adds.map(toRow)).select("*").then(({ data: added, error }) => {
+        if (error) { showToast("Failed to import chemicals: " + error.message); return; }
+        setChemicals(prev => prev.concat((added || []).map(ch => ({ ...ch, formType: ch.form_type || ch.formType || "L", containerSize: ch.container_size ?? ch.containerSize ?? null, activeIngredient: ch.active_ingredient ?? ch.activeIngredient ?? "", sdsUrl: ch.sds_url ?? ch.sdsUrl ?? "" }))));
+      });
+    }
+    setChemPreview(null);
+    setChemUpMsg(`✓ ${updates.length} updated, ${adds.length} added${p.priced ? `, ${p.priced} priced` : ""}.`);
+    setTimeout(() => setChemUpMsg(""), 4000);
   };
 
   const addManualChem = () => {
@@ -3853,7 +3668,7 @@ export default function App() {
   // History for the filters: every ticket but the one being edited.
   const historyTickets = tickets.filter(t => t.id !== editingId);
   const fieldFilterOn  = countFieldFilters(fieldFilters) > 0;
-  const passesFilter   = makeFieldFilter(fieldFilters, { tickets: historyTickets, cropSeasons });
+  const passesFilter   = makeFieldFilter(fieldFilters, { tickets: historyTickets, cropSeasons, prevCrop: cropIdx.prevCrop });
   const filterMatches  = fieldFilterOn ? fieldLibrary.filter(passesFilter) : fieldLibrary;
   const filterMatchIds = fieldFilterOn ? new Set(filterMatches.map(f => f.id)) : null;
   const lastSprayed    = fieldFilters.notSprayedDays ? lastSprayedByField(historyTickets) : null;
@@ -3906,7 +3721,7 @@ export default function App() {
         <div style={{ fontSize:34, fontWeight:800, lineHeight:1.15, letterSpacing:"-0.02em", maxWidth:380 }}>Spray records, from the office to the cab.</div>
         <div style={{ fontSize:14, color: theme.sideInk, marginTop:14, lineHeight:1.6, maxWidth:380 }}>Plan tickets, queue them to the cab, and keep every field's application record in one place.</div>
       </div>
-      <div style={{ fontSize:11.5, color: theme.sideMut }}>Your records are isolated from other organizations.</div>
+      <div />
     </div>
   );
   const entryRight = { flex:1, display:"flex", alignItems:"center", justifyContent:"center", padding:24 };
@@ -3918,7 +3733,9 @@ export default function App() {
     </div>
   );
   const splash = (
-    <div style={{ minHeight:"100vh", background: isMobile ? theme.header : `linear-gradient(180deg, ${theme.side} 0%, ${theme.side2} 100%)`, color:"#fff", display:"flex", flexDirection:"column", alignItems:"center", justifyContent:"center", fontFamily:"'Hanken Grotesk',system-ui,sans-serif" }}>
+    // Phones: the same colour as the iOS launch screen and index.html's boot
+    // background, so opening the app doesn't flash from one colour to another.
+    <div style={{ minHeight:"100vh", background: isMobile ? "#0f1f0f" : `linear-gradient(180deg, ${theme.side} 0%, ${theme.side2} 100%)`, color:"#fff", display:"flex", flexDirection:"column", alignItems:"center", justifyContent:"center", fontFamily:"'Hanken Grotesk',system-ui,sans-serif" }}>
       <div style={{ width:72, height:72, borderRadius:20, background:"rgba(255,255,255,0.12)", display:"flex", alignItems:"center", justifyContent:"center", fontSize:40, marginBottom:14 }}>🌾</div>
       <div style={{ fontSize:26, fontWeight:800 }}>BoomLog</div>
       <div style={{ marginTop:6, color: theme.headerSub, fontSize:13 }}>Loading…</div>
@@ -4052,11 +3869,8 @@ export default function App() {
             </button>
           )}
         </div>
-        <div style={{ fontSize: isMobile ? 11 : 11.5, color: theme.mut, textAlign:"center", marginTop:14, lineHeight:1.6 }}>
-          Your records are isolated from other users.
-        </div>
         <button onClick={() => { setAuthView("landing"); setAuthError(""); window.scrollTo(0, 0); }}
-          style={{ display:"block", margin:"10px auto 0", background:"none", border:"none", color: theme.onGreen, fontSize:13, fontWeight:700, fontFamily:"inherit", cursor:"pointer", padding:6 }}>
+          style={{ display:"block", margin:"14px auto 0", background:"none", border:"none", color: theme.onGreen, fontSize:13, fontWeight:700, fontFamily:"inherit", cursor:"pointer", padding:6 }}>
           New to BoomLog? See what it does →
         </button>
       </div>
@@ -4084,26 +3898,14 @@ export default function App() {
             value={newOrgName}
             onChange={e => setNewOrgName(e.target.value)}
             onKeyDown={e => e.key === "Enter" && !orgWorking && newOrgName.trim() && (async () => {
-              setOrgWorking(true);
-              const { data: orgId, error } = await supabase.rpc("create_organization", { org_name: newOrgName.trim() });
-              if (error) { alert(error.message); setOrgWorking(false); return; }
-              setCurrentOrg({ id: orgId, name: newOrgName.trim(), plan: "basic" });
-              setUserRole("owner");
-              setShowOrgCreate(false);
-              setOrgWorking(false);
+              await createOrganization();
             })()}
             style={entryInput}
           />
           <button
             onClick={async () => {
               if (!newOrgName.trim() || orgWorking) return;
-              setOrgWorking(true);
-              const { data: orgId, error } = await supabase.rpc("create_organization", { org_name: newOrgName.trim() });
-              if (error) { alert(error.message); setOrgWorking(false); return; }
-              setCurrentOrg({ id: orgId, name: newOrgName.trim(), plan: "basic" });
-              setUserRole("owner");
-              setShowOrgCreate(false);
-              setOrgWorking(false);
+              await createOrganization();
             }}
             disabled={orgWorking || !newOrgName.trim()}
             style={entryBtn(orgWorking || !newOrgName.trim())}>
@@ -4769,6 +4571,8 @@ export default function App() {
                   onShow={() => { if (!fieldMapView) setShowDrop(true); }}
                   theme={theme}
                   isMobile={isMobile}
+                  prevCrop={cropIdx.hasPrevYear ? cropIdx.prevCrop : null}
+                  prevYear={cropIdx.prevYear}
                 />
 
                 {form.selectedFields.length > 0 && (
@@ -4826,15 +4630,33 @@ export default function App() {
                           {windowLines(form.waitWinds)}
                         </div>
                       )}
-                      {limited.length > 0 && !waiting && (<>
-                        <div style={{ display:"flex", justifyContent:"space-between", alignItems:"baseline", gap:8, flexWrap:"wrap" }}>
-                          <span style={{ fontWeight:800 }}>Drift risks · fields grouped by the winds they can take</span>
-                          {nowWind && (
-                            <span style={{ fontSize:12, fontWeight:700, color: nowOk ? theme.ink2 : theme.amber }}>
-                              Wind now {nowWind.dir} {nowWind.speed} mph{nowOk ? "" : ` · outside ${SPRAY_MPH.min}–${SPRAY_MPH.max} mph`}
-                            </span>
-                          )}
-                        </div>
+                      {limited.length > 0 && !waiting && (() => {
+                        // One tap-to-expand line so the drift detail doesn't push the map down.
+                        const nowCount = anyWind.length + nowItems.length;
+                        const waitCount = laterGroups.filter(g => g.winds.length).reduce((n, g) => n + g.items.length, 0);
+                        const noneCount = laterGroups.filter(g => !g.winds.length).reduce((n, g) => n + g.items.length, 0);
+                        const tone = noneCount ? [theme.tintRed, theme.red] : waitCount ? [theme.tintAmber, theme.amber] : [theme.tintGreen, theme.green];
+                        const parts = [
+                          nowWind && nowCount ? `${nowCount} OK now` : null,
+                          waitCount ? `${waitCount} wait${waitCount === 1 ? "s" : ""} for wind` : null,
+                          noneCount ? `${noneCount} no wind works` : null,
+                        ].filter(Boolean);
+                        return (<>
+                        <button type="button" onClick={() => setDriftOpen(o => !o)} aria-expanded={driftOpen}
+                          style={{ ...box(tone), display:"flex", alignItems:"center", gap:8, width:"100%", textAlign:"left", cursor:"pointer", font:"inherit", color: theme.ink }}>
+                          <span style={{ fontWeight:800, color: tone[1] }}>⚠ Drift</span>
+                          <span style={{ flex:1, minWidth:0, color: theme.ink2, whiteSpace:"nowrap", overflow:"hidden", textOverflow:"ellipsis" }}>
+                            {parts.join(" · ") || `${limited.length} field${limited.length > 1 ? "s" : ""} limited`}
+                            {nowWind && <span style={{ color: nowOk ? theme.mut : theme.amber }}> · Wind {nowWind.dir} {nowWind.speed}</span>}
+                          </span>
+                          <span style={{ color: theme.mut, fontSize:12, transform: driftOpen ? "rotate(180deg)" : "none", transition:"transform .15s" }}>▼</span>
+                        </button>
+                        {driftOpen && (<>
+                        {nowWind && (
+                          <div style={{ fontSize:12, fontWeight:700, color: nowOk ? theme.ink2 : theme.amber }}>
+                            Wind now {nowWind.dir} {nowWind.speed} mph{nowOk ? "" : ` · outside ${SPRAY_MPH.min}–${SPRAY_MPH.max} mph`}
+                          </div>
+                        )}
                         {anyWind.length > 0 && (
                           <div style={box([theme.tintGreen, theme.green])}>
                             <div style={{ fontWeight:800, color: theme.onGreen }}>Any wind · {nCount(anyWind)}</div>
@@ -4864,7 +4686,9 @@ export default function App() {
                         {!windHours && (
                           <div style={{ fontSize:11.5, color: theme.mut }}>Forecast unavailable right now — spray windows will show when the phone is online.</div>
                         )}
-                      </>)}
+                        </>)}
+                      </>);
+                      })()}
                     </div>
                   );
                 })()}
@@ -4922,6 +4746,7 @@ export default function App() {
                       cropFilter={form.crop.includes(",") ? "" : form.crop}
                       filterIds={filterMatchIds}
                       offSeasonCrops={offSeasonCrops}
+                      fallowIds={fallowFieldIds}
                     />
                     {form.selectedFields.length > 0 && (
                       <div style={{ display:"flex", flexWrap:"wrap", gap:2, marginTop:6 }}>
@@ -4982,7 +4807,7 @@ export default function App() {
                             onMouseEnter={e => e.currentTarget.style.background = theme.fill}
                             onMouseLeave={e => e.currentTarget.style.background="transparent"}
                           >
-                            <span>{f.name}{f.crop && <span style={{ color: fieldMatchesSite(f, form.crop) ? theme.onGreen : theme.mut, fontSize:12, fontWeight: fieldMatchesSite(f, form.crop) ? 700 : 400, marginLeft:6 }}>{f.crop}{isOffSeason(f.crop) ? ` · ${SEASON_LABEL[cropSeasons[f.crop]] || "off season"}` : ""}</span>}{lastSprayed && <span style={{ color: theme.mut, fontSize:12, marginLeft:6 }}>· {sprayedDaysAgo(lastSprayed, f.id) == null ? "never sprayed" : `sprayed ${sprayedDaysAgo(lastSprayed, f.id)}d ago`}</span>}{lastProduct?.[f.id] && <span style={{ color: theme.amber, fontSize:12, fontWeight:700, marginLeft:6 }}>· {lastProduct[f.id].names.join(", ")} {daysAgo(lastProduct[f.id].date)}d ago</span>}</span>
+                            <span>{f.name}{f.crop && <span style={{ color: fieldMatchesSite(f, form.crop) ? theme.onGreen : theme.mut, fontSize:12, fontWeight: fieldMatchesSite(f, form.crop) ? 700 : 400, marginLeft:6 }}>{f.crop}{isOffSeason(f.crop) ? ` · ${SEASON_LABEL[cropSeasons[f.crop]] || "off season"}` : harvestedNow(f) ? " · harvested" : ""}</span>}{(() => { const r = cropIdx.currentRow(f.id); return r?.crop && r.status === "planned" ? <span style={{ color: theme.mut, fontSize:12, marginLeft:6 }}>· {cropIdx.currentYear}: {r.crop} planned</span> : null; })()}{lastSprayed && <span style={{ color: theme.mut, fontSize:12, marginLeft:6 }}>· {sprayedDaysAgo(lastSprayed, f.id) == null ? "never sprayed" : `sprayed ${sprayedDaysAgo(lastSprayed, f.id)}d ago`}</span>}{lastProduct?.[f.id] && <span style={{ color: theme.amber, fontSize:12, fontWeight:700, marginLeft:6 }}>· {lastProduct[f.id].names.join(", ")} {daysAgo(lastProduct[f.id].date)}d ago</span>}</span>
                             <span style={{ color: theme.onGreen, fontWeight:700, fontSize:12, fontFamily:"'Space Grotesk',monospace" }}>{fmtAcresShort(f.acres, isMetric)}</span>
                           </div>
                         ))}
@@ -5330,8 +5155,7 @@ export default function App() {
                     const chem = chemicals.find(c => c.id === r.chemId);
                     return chem && { name: chem.name, unit: chem.unit, ratePerAcre: resolveChemRow(r, chem, acreLoadsRaw, form, totalAcres).effRate };
                   }).filter(Boolean);
-                  return <CostButton theme={theme} lines={costLines(items, chemicals)} acresPerLoad={acreLoadsRaw} totalAcres={totalAcres} isMetric={isMetric}
-                    spotLessPct={isTargetZone(form) ? parseFloat(form.targetZonePct) : 0} />;
+                  return <CostButton theme={theme} lines={costLines(items, chemicals)} acresPerLoad={acreLoadsRaw} totalAcres={totalAcres} isMetric={isMetric} />;
                 })()}
               </div>
 
@@ -5922,26 +5746,34 @@ export default function App() {
                               onKeyDown={e => { if (e.key==="Enter") { saveActualTime(t, i, "actualDateEnd", e.target.value); setEditingActualTime(null); } else if (e.key==="Escape") setEditingActualTime(null); }}
                             />
                           );
+                          // Speed and direction are one editor: it saves both, once, when focus
+                          // leaves the pair (or on Enter). Escape closes it without saving.
+                          const commitWind = (wrap) => {
+                            const speed = wrap.querySelector("input")?.value;
+                            const dir = wrap.querySelector("select")?.value;
+                            saveFieldWeather(t, i, { windSpeed: windToStored(speed, isMetric), windDir: dir || null });
+                            setEditingActualTime(null);
+                          };
                           const windEditor = (
-                            <div style={{ display:"flex", gap:3, justifyContent: isMobile ? "flex-start" : "flex-end" }}>
-                              <input type="number" autoFocus defaultValue={w.windSpeed??""} min="0"
+                            <div style={{ display:"flex", gap:3, justifyContent: isMobile ? "flex-start" : "flex-end" }}
+                              onBlur={e => { if (e.currentTarget.dataset.cancel || e.currentTarget.contains(e.relatedTarget)) return; commitWind(e.currentTarget); }}
+                              onKeyDown={e => { if (e.key==="Enter") { e.preventDefault(); commitWind(e.currentTarget); } else if (e.key==="Escape") { e.currentTarget.dataset.cancel = "1"; setEditingActualTime(null); } }}>
+                              <input type="number" autoFocus defaultValue={windToDisplay(w.windSpeed, isMetric)} min="0"
+                                aria-label={`Wind speed (${windSpeedLabel(isMetric)})`}
                                 style={isMobile ? { ...inp, padding:"4px 6px", fontSize:16, width:64 } : { ...inp, padding:"3px 6px", fontSize:13, width:56 }}
-                                onBlur={e => { saveActualTime(t, i, "fieldWeather.windSpeed", e.target.value !== "" ? parseFloat(e.target.value) : null); setEditingActualTime(null); }}
-                                onKeyDown={e => { if (e.key==="Enter") { saveActualTime(t, i, "fieldWeather.windSpeed", e.target.value !== "" ? parseFloat(e.target.value) : null); setEditingActualTime(null); } else if (e.key==="Escape") setEditingActualTime(null); }}
                               />
-                              <select defaultValue={w.windDir||""}
-                                style={isMobile ? { ...inp, padding:"4px 4px", fontSize:16, width:72 } : { ...inp, padding:"3px 4px", fontSize:13, width:62 }}
-                                onChange={e => saveActualTime(t, i, "fieldWeather.windDir", e.target.value || null)}>
+                              <select defaultValue={w.windDir||""} aria-label="Wind direction"
+                                style={isMobile ? { ...inp, padding:"4px 4px", fontSize:16, width:72 } : { ...inp, padding:"3px 4px", fontSize:13, width:62 }}>
                                 <option value="">—</option>
                                 {WIND_DIRS.map(d => <option key={d}>{d}</option>)}
                               </select>
                             </div>
                           );
                           const tempEditor = (
-                            <input type="number" autoFocus defaultValue={w.airTemp??""} min="0"
+                            <input type="number" autoFocus defaultValue={tempToDisplay(w.airTemp, isMetric)}
                               style={isMobile ? { ...inp, padding:"4px 6px", fontSize:16, width:72 } : { ...inp, padding:"3px 6px", fontSize:13, width:62 }}
-                              onBlur={e => { saveActualTime(t, i, "fieldWeather.airTemp", e.target.value !== "" ? parseFloat(e.target.value) : null); setEditingActualTime(null); }}
-                              onKeyDown={e => { if (e.key==="Enter") { saveActualTime(t, i, "fieldWeather.airTemp", e.target.value !== "" ? parseFloat(e.target.value) : null); setEditingActualTime(null); } else if (e.key==="Escape") setEditingActualTime(null); }}
+                              onBlur={e => { if (e.target.dataset.cancel) return; saveActualTime(t, i, "fieldWeather.airTemp", tempToStored(e.target.value, isMetric)); setEditingActualTime(null); }}
+                              onKeyDown={e => { if (e.key==="Enter") { saveActualTime(t, i, "fieldWeather.airTemp", tempToStored(e.target.value, isMetric)); setEditingActualTime(null); } else if (e.key==="Escape") { e.target.dataset.cancel = "1"; setEditingActualTime(null); } }}
                             />
                           );
 
@@ -6027,8 +5859,7 @@ export default function App() {
                             TANK MIX
                             {!isViewer && (
                               <CostButton theme={theme} lines={costLines(t.chemicals, chemicals)} isMetric={isMetric}
-                                acresPerLoad={calcTotals({ ...t, ratePerAcre: 0 }).acreLoadsRaw} totalAcres={parseFloat(t.totalAcres) || 0}
-                                spotLessPct={isTargetZone(t) ? parseFloat(t.targetZonePct) : 0} />
+                                acresPerLoad={calcTotals({ ...t, ratePerAcre: 0 }).acreLoadsRaw} totalAcres={parseFloat(t.totalAcres) || 0} />
                             )}
                           </div>
                             <div style={{ marginBottom:14 }}>
@@ -6177,15 +6008,6 @@ export default function App() {
 
         {view === "fieldMgr" && (
           <div>
-            {/* Always-mounted file inputs so mobile sheet can trigger them */}
-            <input ref={fmFileRef} type="file" accept=".zip" style={{ display:"none" }} onChange={e => handleFmZip(e.target.files[0])} />
-            <input ref={fieldFileRef} type="file" accept=".csv,.txt" onChange={handleFieldCSV} style={{ display:"none" }}/>
-            {/* The combined box above browses with this one; the two single-purpose
-                inputs stay for the mobile chips and the empty state, which already
-                know which kind of file they're asking for. */}
-            <input ref={fieldImportRef} type="file" accept=".zip,.shp,.dbf,.csv,.txt" style={{ display:"none" }}
-              onChange={e => { handleFieldImportFile(e.target.files[0]); e.target.value = ""; }} />
-
             {/* Mobile: collapsed entry point */}
             {isMobile && isOwner && (
               <button onClick={() => { setAddFieldOpen(true); setAddFieldMode(null); }} style={{
@@ -6207,8 +6029,7 @@ export default function App() {
                       <button onClick={() => setAddFieldOpen(false)} style={{ background: theme.fill, border:"none", width:32, height:32, borderRadius:10, color: theme.ink2, fontSize:19, lineHeight:1, cursor:"pointer" }}>×</button>
                     </div>
                     {[
-                      ["🗺", "Import boundaries", "Shapefile .zip", () => { setAddFieldMode("shape"); setTimeout(() => fmFileRef.current?.click(), 50); }],
-                      ["📄", "Import from CSV",  "Any CSV or spreadsheet export", () => { setAddFieldMode("csv"); setTimeout(() => fieldFileRef.current?.click(), 50); }],
+                      ["📂", "Import a file", "Deere, FieldView, Case IH, Ag Leader, FSA, Excel or CSV", () => { setAddFieldOpen(false); fieldImporter.current?.pickFile(); }],
                       ["✏️", "Add manually",     "Enter field details by hand",   () => setAddFieldMode("manual")],
                     ].map(([icon, title, sub, onPress]) => (
                       <button key={title} onClick={onPress} style={{
@@ -6223,52 +6044,6 @@ export default function App() {
                       </button>
                     ))}
                   </>)}
-
-                  {addFieldMode === "shape" && (
-                    <div>
-                      <div style={{ display:"flex", alignItems:"center", gap:10, marginBottom:16 }}>
-                        <button onClick={() => { setAddFieldMode(null); setFmStage("upload"); setFmParseError(""); }} style={{ background: theme.fill, border:"none", width:32, height:32, borderRadius:10, color: theme.ink2, fontSize:17, cursor:"pointer" }}>←</button>
-                        <div style={{ fontSize:19, fontWeight:800, color: theme.ink }}>Import boundaries</div>
-                      </div>
-                      {fmParsing && <div style={{ color: theme.onGreen, fontWeight:700, textAlign:"center", padding:24 }}>⏳ Parsing shapefile…</div>}
-                      {fmParseError && <div style={{ color: theme.red, padding:12, background: theme.fill, borderRadius:10, marginBottom:12 }}>{fmParseError}</div>}
-                      {fmStage === "upload" && !fmParsing && (
-                        <button onClick={() => fmFileRef.current?.click()} style={{ width:"100%", background: theme.fill, border:`1.5px dashed ${theme.dash}`, borderRadius:13, padding:20, color: theme.ink2, fontSize:14, fontWeight:700, cursor:"pointer" }}>
-                          📂 Tap to browse shapefile .zip
-                        </button>
-                      )}
-                      {fmStage === "result" && fmResult && (
-                        <div>
-                          <div style={{ color: theme.onGreen, fontWeight:700, marginBottom:10 }}>✓ Import complete</div>
-                          <div style={{ fontSize:13, color: theme.ink2, marginBottom:16 }}>{fmResult.imported} imported · {fmResult.updated} updated · {fmResult.skipped} skipped</div>
-                          <button onClick={() => { setAddFieldOpen(false); setFmStage("upload"); setFmResult(null); }} style={{ width:"100%", background: theme.header, color:"#fff", border:"none", borderRadius:13, padding:14, fontSize:15, fontWeight:700, cursor:"pointer" }}>Done</button>
-                        </div>
-                      )}
-                    </div>
-                  )}
-
-                  {addFieldMode === "csv" && (
-                    <div>
-                      <div style={{ display:"flex", alignItems:"center", gap:10, marginBottom:16 }}>
-                        <button onClick={() => { setAddFieldMode(null); setCsvStage("idle"); }} style={{ background: theme.fill, border:"none", width:32, height:32, borderRadius:10, color: theme.ink2, fontSize:17, cursor:"pointer" }}>←</button>
-                        <div style={{ fontSize:19, fontWeight:800, color: theme.ink }}>Import from CSV</div>
-                      </div>
-                      {csvStage === "idle" && (
-                        <button onClick={() => fieldFileRef.current?.click()} style={{ width:"100%", background: theme.fill, border:`1.5px dashed ${theme.dash}`, borderRadius:13, padding:20, color: theme.ink2, fontSize:14, fontWeight:700, cursor:"pointer" }}>
-                          📂 Tap to browse CSV file
-                        </button>
-                      )}
-                      {csvStage !== "idle" && csvStage !== "done" && (
-                        <div style={{ color: theme.onGreen, fontWeight:700, textAlign:"center", padding:24 }}>⏳ Processing CSV…</div>
-                      )}
-                      {csvStage === "done" && (
-                        <div>
-                          <div style={{ color: theme.onGreen, fontWeight:700, marginBottom:10 }}>✓ Import complete</div>
-                          <button onClick={() => { setAddFieldOpen(false); setCsvStage("idle"); }} style={{ marginTop:8, width:"100%", background: theme.header, color:"#fff", border:"none", borderRadius:13, padding:14, fontSize:15, fontWeight:700, cursor:"pointer" }}>Done</button>
-                        </div>
-                      )}
-                    </div>
-                  )}
 
                   {addFieldMode === "manual" && (
                     <div>
@@ -6327,780 +6102,18 @@ export default function App() {
               </div>
             )}
 
-            {/* Desktop: full import/add cards. On mobile the bottom sheet only covers picking
-                a file — once an import reaches column mapping / review, its card shows here
-                (the sheet closes itself; see the effect next to handleFmZip). */}
-            {(!isMobile || fmStage !== "upload" || csvStage !== "idle") && (<>
-            {/* ── FarmMobile Shapefile Importer ─────────────────────────────── */}
-            {(!isMobile || fmStage !== "upload") && (() => {
-              const resetFm = () => {
-                setFmStage("upload"); setFmFeatures([]); setFmMatches({});
-                setFmParseError(""); setFmImportError(""); setFmResult(null);
-                setFmAvailCols([]); setFmColMap({ nameCol:"", idCol:"", farmCol:"", cropCol:"" });
-              };
-
-              // Normalize mapped columns → standard names, then run matching → go to review
-              const confirmMapping = () => {
-                const normalized = fmFeatures.map((feat, i) => {
-                  const p = feat.properties || {};
-                  return {
-                    ...feat,
-                    properties: {
-                      ...p,
-                      FLD_FMID:   fmColMap.idCol   ? String(p[fmColMap.idCol]   ?? `_idx_${i}`) : `_idx_${i}`,
-                      FLD_NM:     String(p[fmColMap.nameCol] || `Feature ${i+1}`),
-                      FARM_NM:    fmColMap.farmCol  ? String(p[fmColMap.farmCol]  ?? "") : "",
-                      CROP_CYCLE: fmColMap.cropCol  ? String(p[fmColMap.cropCol]  ?? "") : "",
-                    }
-                  };
-                });
-                setFmFeatures(normalized);
-                const ms = {};
-                normalized.forEach(feat => {
-                  const fmid = feat.properties.FLD_FMID;
-                  const name = feat.properties.FLD_NM;
-                  if (!fmid) return;
-                  const byName = fieldLibrary.find(f => f.name.toLowerCase() === name.toLowerCase());
-                  if (byName) { ms[fmid] = { status:"auto", fieldId: byName.id, confirmed: true }; return; }
-                  let best = null, bestScore = 0;
-                  fieldLibrary.forEach(f => { const s = fmSimilarity(name, f.name); if (s > bestScore) { bestScore = s; best = f; } });
-                  ms[fmid] = best && bestScore >= 0.8
-                    ? { status:"suggested", fieldId: best.id, confirmed: false }
-                    : { status:"unmatched", fieldId: "__new__", confirmed: false };
-                });
-                setFmMatches(ms);
-                setFmStage("review");
-              };
-
-              const handleMapAssign = (fmid, fieldId) => {
-                setFmMatches(prev => ({
-                  ...prev,
-                  [fmid]: {
-                    ...prev[fmid],
-                    fieldId,
-                    confirmed: !!fieldId,
-                    status: fieldId === "__new__" ? "unmatched" : "suggested",
-                  }
-                }));
-              };
-
-              const runImport = async (forceCreateRemaining) => {
-                setFmImporting(true); setFmImportError("");
-                const resultRows = [];
-                let updated = 0, created = 0;
-                for (const feat of fmFeatures) {
-                  const fmid = feat.properties?.FLD_FMID;
-                  const m = fmMatches[fmid];
-                  if (!m) continue;
-                  const fieldId = m.fieldId;
-                  const geojson = JSON.stringify(feat.geometry);
-
-                  if (fieldId === "__new__" || (!fieldId && forceCreateRemaining)) {
-                    if (!fieldId && !forceCreateRemaining) continue;
-                    const { error } = await supabase.rpc("create_field_with_boundary", {
-                      p_fmid:    fmid,
-                      p_name:    feat.properties.FLD_NM,
-                      p_geojson: geojson,
-                      p_org_id:  currentOrg?.id,
-                      p_user_id: session.user.id,
-                    });
-                    if (error) {
-                      setFmImportError(`Error creating "${feat.properties.FLD_NM}": ${error.message}`);
-                      setFmImporting(false); return;
-                    }
-                    created++;
-                    resultRows.push({ name: feat.properties.FLD_NM, outcome: "Created new field" });
-                  } else if (fieldId) {
-                    const existing = fieldLibrary.find(f => f.id === fieldId);
-                    if (!existing) continue;
-                    if (fmFillMissingOnly && existing.boundary_geojson) {
-                      resultRows.push({ name: existing.name, outcome: "Skipped — already has boundary" });
-                      continue;
-                    }
-                    const { error } = await supabase.rpc("update_field_boundary", {
-                      p_id:      existing.id,
-                      p_fmid:    fmid,
-                      p_geojson: geojson,
-                      p_org_id:  currentOrg?.id,
-                    });
-                    if (error) {
-                      setFmImportError(`Error updating "${existing.name}": ${error.message}`);
-                      setFmImporting(false); return;
-                    }
-                    updated++;
-                    resultRows.push({ name: existing.name, outcome: "Boundary added" });
-                  }
-                }
-                // Refresh field library
-                const { data: refreshed } = await supabase.from("fields").select("*, boundary_geojson").order("name");
-                if (refreshed) setFieldLibrary(refreshed.map(x => ({ ...x, traits: x.traits || [] })));
-                setFmResult({ updated, created, rows: resultRows });
-                setFmStage("result");
-                setFmImporting(false);
-              };
-
-              const autoCount     = Object.values(fmMatches).filter(m => m.status === "auto").length;
-              const suggestedCount= Object.values(fmMatches).filter(m => m.status === "suggested").length;
-              const unmatchedCount= Object.values(fmMatches).filter(m => m.status === "unmatched").length;
-              const unconfirmed   = Object.values(fmMatches).filter(m => m.status === "suggested" && !m.confirmed).length;
-
-              return (
-                <div style={{...cardT, padding: isMobile ? "10px 10px" : "18px 20px"}}>
-                  <div style={sectionTitleT}>Import Fields</div>
-
-                  {/* Stage 1: Upload */}
-                  {fmStage === "upload" && (
-                    <div>
-                      <div
-                        onDragOver={e => e.preventDefault()}
-                        onDrop={e => { e.preventDefault(); handleFieldImportFile(e.dataTransfer.files[0]); }}
-                        style={{ border:`2px dashed ${theme.dash}`, borderRadius:14, padding:"30px 20px",
-                          textAlign:"center", color: theme.mut, marginBottom:4, background: theme.fieldTint, cursor:"pointer",
-                          display:"flex", flexDirection:"column", alignItems:"center", gap:6 }}
-                        onClick={() => fieldImportRef.current.click()}
-                      >
-                        {fmParsing ? (
-                          <span style={{ color: theme.onGreen, fontWeight:600 }}>⏳ Parsing shapefile…</span>
-                        ) : (
-                          <>
-                            <div style={{ width:56, height:56, borderRadius:16, background: theme.tintGreen, color: theme.onGreen, display:"flex", alignItems:"center", justifyContent:"center", marginBottom:4 }}>
-                              <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 16V4M8 8l4-4 4 4"/><path d="M4 14v4a2 2 0 002 2h12a2 2 0 002-2v-4"/></svg>
-                            </div>
-                            <div style={{ fontSize:16, fontWeight:800, color: theme.ink }}>Drag &amp; drop to import</div>
-                            <div style={{ fontSize:13, color: theme.ink2, maxWidth:440 }}>
-                              A zipped <b>shapefile</b> (.zip with .shp / .dbf) brings boundaries and acreage across.
-                              A <b>CSV</b> or spreadsheet export needs only a column of field names — acres, crop, lat
-                              and long are picked up if they're there. Drop either one, or click to browse.
-                            </div>
-                            <div style={{ display:"flex", gap:7, marginTop:4 }}>
-                              {[".zip", ".shp", ".dbf", ".csv"].map(x => (
-                                <span key={x} style={{ background: theme.card, border:`1px solid ${theme.line}`, color: theme.ink2, borderRadius:7, padding:"3px 9px", fontSize:11, fontWeight:700 }}>{x}</span>
-                              ))}
-                            </div>
-                          </>
-                        )}
-                      </div>
-                      {fmParseError && <div style={{ color: theme.red, fontSize:12, marginTop:6 }}>{fmParseError}</div>}
-                    </div>
-                  )}
-
-                  {/* Stage 1b: Column Mapping — shown for non-FarmMobile shapefiles */}
-                  {fmStage === "mapping" && (
-                    <div>
-                      <div style={{ ...noteT, marginBottom:14 }}>
-                        <strong style={isMobile ? { color: theme.ink } : undefined}>{fmFeatures.length} features found.</strong> We couldn't auto-detect the format.
-                        Tell us which column holds each piece of data.
-                      </div>
-
-                      {[
-                        { key:"nameCol", label:"Field Name", required:true,  hint:"The column that holds each field's name" },
-                        { key:"idCol",   label:"Unique ID",  required:false, hint:"Optional — improves matching accuracy" },
-                        { key:"farmCol", label:"Farm Name",  required:false, hint:"Display only" },
-                        { key:"cropCol", label:"Crop / Year",required:false, hint:"Display only" },
-                      ].map(({ key, label, required, hint }) => (
-                        <div key={key} style={{ marginBottom:12 }}>
-                          {isMobile ? (
-                            <label style={{ ...labelT, marginBottom:5 }}>
-                              {label}{required && <span style={{ color: theme.red }}> *</span>}
-                              <span style={{ display:"block", fontWeight:500, textTransform:"none", letterSpacing:0, fontSize:11.5, marginTop:1 }}>{hint}</span>
-                            </label>
-                          ) : (
-                          <label style={{ ...labelT, fontSize:12 }}>
-                            {label}{required && <span style={{ color: theme.red }}> *</span>}
-                            <span style={{ fontWeight:400, color: theme.mut, marginLeft:6 }}>{hint}</span>
-                          </label>
-                          )}
-                          <select value={fmColMap[key]} onChange={e => setFmColMap(m => ({ ...m, [key]: e.target.value }))}
-                            style={isMobile ? sel : { ...inp, fontSize:13, width:"100%", maxWidth:320 }}>
-                            <option value="">— {required ? "required" : "not used"} —</option>
-                            {fmAvailCols.map(col => (
-                              <option key={col} value={col}>{col}
-                                {fmFeatures[0]?.properties?.[col] != null
-                                  ? ` (e.g. "${String(fmFeatures[0].properties[col]).slice(0,30)}")`
-                                  : ""
-                                }
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-                      ))}
-
-                      {/* Preview first 3 features with current mapping */}
-                      {fmColMap.nameCol && isMobile && (
-                        <div style={{ marginBottom:14 }}>
-                          <div style={{ ...labelT, marginBottom:6 }}>Preview — first 3 features</div>
-                          <div style={{ display:"flex", flexDirection:"column", gap:6 }}>
-                            {fmFeatures.slice(0,3).map((feat,i) => {
-                              const p = feat.properties || {};
-                              const sub = [fmColMap.farmCol && p[fmColMap.farmCol], fmColMap.cropCol && p[fmColMap.cropCol]].filter(Boolean).join(" · ");
-                              return (
-                                <div key={i} style={{ background: theme.fill, borderRadius:10, padding:"9px 11px" }}>
-                                  <div style={{ fontSize:14, fontWeight:700, color: theme.ink }}>{p[fmColMap.nameCol] || "—"}</div>
-                                  <div style={{ fontSize:11.5, color: theme.mut }}>
-                                    {sub || "No farm / crop"} · ID <span style={{ fontFamily:"'Space Grotesk',monospace" }}>{fmColMap.idCol ? p[fmColMap.idCol] : "auto"}</span>
-                                  </div>
-                                </div>
-                              );
-                            })}
-                          </div>
-                        </div>
-                      )}
-                      {fmColMap.nameCol && !isMobile && (
-                        <div style={{ marginBottom:14 }}>
-                          <div style={{ fontSize:11, fontWeight:700, color: theme.ink2, marginBottom:4 }}>Preview (first 3 features):</div>
-                          <div style={{ overflowX:"auto" }}>
-                            <table style={{ width:"100%", borderCollapse:"collapse", fontSize:12 }}>
-                              <thead>
-                                <tr>{["Field Name","Farm","Crop/Year","ID"].map(h => (
-                                  <th key={h} style={{ ...th, fontSize:10 }}>{h}</th>
-                                ))}</tr>
-                              </thead>
-                              <tbody>
-                                {fmFeatures.slice(0,3).map((feat,i) => {
-                                  const p = feat.properties || {};
-                                  return (
-                                    <tr key={i} style={{ borderBottom:`1px solid ${theme.divider}` }}>
-                                      <td style={td}>{fmColMap.nameCol ? p[fmColMap.nameCol] : "—"}</td>
-                                      <td style={td}>{fmColMap.farmCol ? p[fmColMap.farmCol] : "—"}</td>
-                                      <td style={td}>{fmColMap.cropCol ? p[fmColMap.cropCol] : "—"}</td>
-                                      <td style={{ ...td, color: theme.mut, fontSize:10 }}>{fmColMap.idCol ? p[fmColMap.idCol] : "(auto)"}</td>
-                                    </tr>
-                                  );
-                                })}
-                              </tbody>
-                            </table>
-                          </div>
-                        </div>
-                      )}
-
-                      <div style={{ display:"flex", gap:8 }}>
-                        <button
-                          disabled={!fmColMap.nameCol}
-                          onClick={confirmMapping}
-                          style={{ ...addBtnT(!!fmColMap.nameCol), flex:1, minHeight:46, fontSize:14 }}>
-                          Continue to Review →
-                        </button>
-                        <button onClick={resetFm}
-                          style={{ ...softBtnT, minHeight:46 }}>
-                          Start Over
-                        </button>
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Stage 2: Review */}
-                  {fmStage === "review" && (
-                    <div>
-                      <div style={{ display:"flex", alignItems:"center", justifyContent:"space-between", flexWrap:"wrap", gap:8, marginBottom:10 }}>
-                        {isMobile ? (
-                          <div style={{ width:"100%" }}>
-                            <div style={{ fontSize:13, color: theme.ink2, marginBottom:7 }}><strong style={{ color: theme.ink }}>{fmFeatures.length}</strong> fields found</div>
-                            <div style={{ display:"flex", gap:5, flexWrap:"wrap" }}>
-                              <span style={badgeT(theme.tintGreen, theme.onGreen)}>{autoCount} auto-matched</span>
-                              <span style={badgeT(theme.tintAmber, theme.amber)}>{suggestedCount} suggested</span>
-                              <span style={badgeT(theme.tintRed, theme.red)}>{unmatchedCount} unmatched</span>
-                            </div>
-                          </div>
-                        ) : (
-                        <div style={{ fontSize:12, color: theme.ink2 }}>
-                          <strong>{fmFeatures.length}</strong> fields found ·{" "}
-                          <span style={{ color: theme.onGreen, fontWeight:700 }}>{autoCount} auto-matched</span> ·{" "}
-                          <span style={{ color: theme.amber, fontWeight:700 }}>{suggestedCount} suggested</span> ·{" "}
-                          <span style={{ color: theme.red, fontWeight:700 }}>{unmatchedCount} unmatched</span>
-                        </div>
-                        )}
-                        <div style={isMobile ? { display:"flex", background: theme.fill, borderRadius:10, padding:3, gap:2 } : { display:"flex", gap:2 }}>
-                          {["Table","Map"].map(mode => (
-                            <button key={mode}
-                              onClick={() => setFmReviewMode(mode.toLowerCase())}
-                              style={{
-                                padding:"5px 14px", fontSize:12.5, fontWeight:700, cursor:"pointer", border:"none", borderRadius:8, fontFamily:"inherit",
-                                background: fmReviewMode === mode.toLowerCase() ? theme.card : "transparent",
-                                color:      fmReviewMode === mode.toLowerCase() ? theme.ink : theme.mut,
-                                boxShadow:  fmReviewMode === mode.toLowerCase() ? "0 1px 4px rgba(0,0,0,0.15)" : "none",
-                              }}
-                            >{mode}</button>
-                          ))}
-                        </div>
-                      </div>
-
-                      {fmReviewMode === "map" && (
-                        <div style={{ marginBottom:10 }}>
-                          <BoundaryAssignMap
-                            features={fmFeatures}
-                            matches={fmMatches}
-                            fieldLibrary={fieldLibrary}
-                            onAssign={handleMapAssign}
-                          />
-                        </div>
-                      )}
-
-                      {fmReviewMode === "table" && (() => {
-                        // One entry per shapefile feature: a table row on desktop, a card on mobile.
-                        const rows = fmFeatures.map((feat, idx) => {
-                          const p    = feat.properties || {};
-                          const fmid = p.FLD_FMID;
-                          const m    = fmMatches[fmid] || {};
-                          const isAuto      = m.status === "auto";
-                          const isSuggested = m.status === "suggested";
-                          const isUnmatched = m.status === "unmatched";
-                          const isNew       = m.fieldId === "__new__";
-
-                          const badgeStyle = isMobile
-                            ? (isAuto ? badgeT(theme.tintGreen, theme.onGreen)
-                              : isSuggested && !isNew ? badgeT(theme.tintAmber, theme.amber)
-                              : isNew ? badgeT(theme.tintBlue, theme.blue)
-                              : badgeT(theme.tintRed, theme.red))
-                            : isAuto
-                            ? { background: theme.tintGreen, color: theme.onGreen, borderRadius:4, padding:"1px 7px", fontSize:10, fontWeight:700 }
-                            : isSuggested && !isNew
-                            ? { background: theme.tintAmber, color: theme.amber, borderRadius:4, padding:"1px 7px", fontSize:10, fontWeight:700 }
-                            : isNew
-                            ? { background: theme.tintBlue, color: theme.blue, borderRadius:4, padding:"1px 7px", fontSize:10, fontWeight:700 }
-                            : { background: theme.tintRed, color: theme.red, borderRadius:4, padding:"1px 7px", fontSize:10, fontWeight:700 };
-
-                          const badgeLabel = isAuto ? "Auto" : isNew ? "New" : isSuggested ? "Suggested" : "Unmatched";
-
-                          const matchedField = fieldLibrary.find(f => f.id === m.fieldId);
-                          const hasBoundary  = !!matchedField?.boundary_geojson;
-                          const willSkip     = fmFillMissingOnly && hasBoundary && !isNew && m.fieldId;
-
-                          // "Your field" search-and-pick — shared by the table cell and the mobile card.
-                          const picker = (() => {
-                            const isOpen = fmDropState?.fmid === fmid;
-                            const displayName = matchedField?.name || (m.fieldId === "__new__" ? "＋ New field" : "");
-                            const dropResults = fieldLibrary
-                              .filter(f => !fmDropState?.search || f.name.toLowerCase().includes(fmDropState.search.toLowerCase()))
-                              .slice(0, 18);
-                            return (
-                              <div style={{ position:"relative" }}>
-                                <input
-                                  value={isOpen ? (fmDropState.search ?? "") : displayName}
-                                  onChange={e => setFmDropState({ fmid, search: e.target.value })}
-                                  onFocus={() => { if (!isOpen) setFmDropState({ fmid, search: "" }); }}
-                                  placeholder="— type to search —"
-                                  style={{ ...inp, padding:"8px 10px", color: displayName ? theme.ink : theme.mut }}
-                                />
-                                {isOpen && (
-                                  <>
-                                    <div style={{ position:"fixed", inset:0, zIndex:198 }} onClick={() => setFmDropState(null)} />
-                                    <div style={{
-                                      position:"absolute", top:"100%", left:0, right:0, marginTop:4, zIndex:199,
-                                      background: theme.card, border:`1px solid ${theme.line}`, borderRadius:12,
-                                      boxShadow:"0 8px 24px rgba(0,0,0,0.18)", maxHeight:240, overflowY:"auto"
-                                    }}>
-                                      {dropResults.map(f => {
-                                        const on = matchedField?.id === f.id;
-                                        const hover = theme.fill;
-                                        return (
-                                        <div key={f.id}
-                                          onClick={() => {
-                                            setFmMatches(prev => ({ ...prev, [fmid]: { ...prev[fmid], fieldId: f.id, confirmed: true, status: prev[fmid]?.status === "auto" ? "auto" : "suggested" } }));
-                                            setFmDropState(null);
-                                          }}
-                                          style={{ padding: isMobile ? "11px 12px" : "6px 10px", cursor:"pointer", fontSize: isMobile ? 14 : 12,
-                                            borderBottom: `1px solid ${theme.divider}`, color: isMobile ? theme.ink : undefined,
-                                            display:"flex", justifyContent:"space-between", alignItems:"center",
-                                            background: on ? (theme.tintGreen) : "transparent" }}
-                                          onMouseEnter={e => { if (!on) e.currentTarget.style.background = hover; }}
-                                          onMouseLeave={e => { if (!on) e.currentTarget.style.background="transparent"; }}
-                                        >
-                                          <span style={{ fontWeight: on ? 700 : 400 }}>{f.name}</span>
-                                          <span style={{ color: theme.mut, fontSize:11, whiteSpace:"nowrap", marginLeft:8 }}>
-                                            {f.crop && <span style={{ ...badgeT(theme.tintGreen, theme.onGreen), fontSize:10, padding:"1px 5px", marginRight:4 }}>{f.crop}</span>}
-                                            {parseFloat(f.acres||0).toFixed(1)} ac
-                                          </span>
-                                        </div>
-                                        );
-                                      })}
-                                      {dropResults.length === 0 && <div style={{ padding:"8px 10px", fontSize:12, color: theme.mut }}>No fields found</div>}
-                                      <div
-                                        onClick={() => {
-                                          setFmMatches(prev => ({ ...prev, [fmid]: { ...prev[fmid], fieldId:"__new__", confirmed:true, status:"unmatched" } }));
-                                          setFmDropState(null);
-                                        }}
-                                        style={{ padding: isMobile ? "11px 12px" : "6px 10px", cursor:"pointer", fontSize: isMobile ? 14 : 12, color: theme.blue, fontWeight:600, borderTop: `1px solid ${theme.line}` }}
-                                        onMouseEnter={e => e.currentTarget.style.background = theme.tintBlue}
-                                        onMouseLeave={e => e.currentTarget.style.background="transparent"}
-                                      >＋ Create as new field</div>
-                                    </div>
-                                  </>
-                                )}
-                              </div>
-                            );
-                          })();
-
-                          const boundary = willSkip
-                            ? <span style={{ fontSize: isMobile ? 11 : 10, color: theme.mut, fontStyle:"italic" }}>skip</span>
-                            : hasBoundary
-                              ? <span style={badgeT(theme.tintAmber, theme.amber)}>replace</span>
-                              : <span style={badgeT(theme.tintGreen, theme.onGreen)}>add</span>;
-
-                          if (isMobile) {
-                            const sub = [p.FARM_NM, p.CROP_CYCLE].filter(Boolean).join(" · ");
-                            return (
-                              <div key={fmid || idx} style={{ background: theme.card, border:`1px solid ${isSuggested && !m.confirmed ? theme.amber : theme.line}`, borderRadius:14, padding:"11px 12px", opacity: willSkip ? 0.5 : 1 }}>
-                                <div style={{ display:"flex", alignItems:"flex-start", gap:8, marginBottom:8 }}>
-                                  <div style={{ flex:1, minWidth:0 }}>
-                                    <div style={{ fontSize:14, fontWeight:700, color: theme.ink }}>{p.FLD_NM}</div>
-                                    {sub && <div style={{ fontSize:11.5, color: theme.mut }}>{sub}</div>}
-                                  </div>
-                                  <span style={badgeStyle}>{badgeLabel}</span>
-                                </div>
-                                <div style={{ display:"flex", alignItems:"center", gap:8 }}>
-                                  <div style={{ flex:1, minWidth:0 }}>{picker}</div>
-                                  <div style={{ flexShrink:0 }}>{boundary}</div>
-                                </div>
-                              </div>
-                            );
-                          }
-                          return (
-                            <tr key={fmid || idx} style={{ borderBottom:`1px solid ${theme.divider}`, opacity: willSkip ? 0.45 : 1 }}>
-                              <td style={td}>{p.FLD_NM}</td>
-                              <td style={td}>{p.FARM_NM || "—"}</td>
-                              <td style={td}>{p.CROP_CYCLE || "—"}</td>
-                              <td style={td}><span style={badgeStyle}>{badgeLabel}</span></td>
-                              <td style={{ ...td, position:"relative", minWidth:160 }}>{picker}</td>
-                              <td style={td}>{boundary}</td>
-                            </tr>
-                          );
-                        });
-                        return isMobile ? (
-                          <div style={{ display:"flex", flexDirection:"column", gap:8, marginBottom:12 }}>{rows}</div>
-                        ) : (
-                          <div style={{ overflowX:"auto", marginBottom:10 }}>
-                            <table style={{ width:"100%", borderCollapse:"collapse", fontSize:12 }}>
-                              <thead>
-                                <tr>
-                                  {["Shapefile Field","Farm","Crop Year","Status","Your Field","Boundary"].map(h => (
-                                    <th key={h} style={th}>{h}</th>
-                                  ))}
-                                </tr>
-                              </thead>
-                              <tbody>{rows}</tbody>
-                            </table>
-                          </div>
-                        );
-                      })()}
-
-                      {(() => {
-                        const skipCount = Object.values(fmMatches).filter(m => {
-                          const f = fieldLibrary.find(x => x.id === m.fieldId);
-                          return fmFillMissingOnly && f?.boundary_geojson && m.fieldId !== "__new__" && m.fieldId;
-                        }).length;
-                        return (
-                          <div style={{ display:"flex", alignItems:"center", gap: isMobile ? 6 : 16, marginBottom: isMobile ? 10 : 8, flexWrap:"wrap" }}>
-                            <label style={toggleCardT(fmFillMissingOnly, theme.green, theme.tintGreen, { width:"100%", boxSizing:"border-box", fontSize:13, fontWeight:600, color: theme.ink })}>
-                              <input
-                                type="checkbox"
-                                checked={fmFillMissingOnly}
-                                onChange={e => setFmFillMissingOnly(e.target.checked)}
-                                style={isMobile ? { width:18, height:18, margin:0, accentColor: theme.green, flexShrink:0 } : undefined}
-                              />
-                              Fill missing only — skip fields that already have a boundary
-                            </label>
-                            {fmFillMissingOnly && skipCount > 0 && (
-                              <span style={{ fontSize:11, color: theme.mut }}>{skipCount} field{skipCount !== 1 ? "s" : ""} will be skipped</span>
-                            )}
-                          </div>
-                        );
-                      })()}
-                      {unconfirmed > 0 && (
-                        <div style={{ fontSize:12.5, fontWeight:600, color: theme.amber, background: theme.tintAmber, borderRadius:10, padding:"9px 12px", marginBottom:10 }}>
-                          ⚠ Review {unconfirmed} {isMobile ? "amber-outlined card" : "yellow row"}{unconfirmed !== 1 ? "s" : ""} before importing
-                        </div>
-                      )}
-                      {fmImportError && <div style={{ color: theme.red, fontSize: isMobile ? 13 : 12, marginBottom:8 }}>{fmImportError}</div>}
-
-                      <div style={isMobile ? { display:"flex", flexDirection:"column", gap:8 } : { display:"flex", gap:8, flexWrap:"wrap", alignItems:"center" }}>
-                        <button
-                          disabled={fmImporting || unconfirmed > 0}
-                          onClick={() => runImport(false)}
-                          style={{ ...addBtnT(!(fmImporting || unconfirmed > 0)), minHeight:46, fontSize:14 }}
-                        >
-                          {fmImporting ? "Importing…" : "Import Matched & Confirmed"}
-                        </button>
-                        <button
-                          disabled={fmImporting}
-                          onClick={() => runImport(true)}
-                          style={{ ...softBtnT, minHeight:46, fontSize:14, background: theme.tintBlue, color: theme.blue, opacity: fmImporting ? 0.6 : 1, cursor: fmImporting ? "not-allowed" : "pointer" }}
-                        >
-                          Import All + Create Remaining
-                        </button>
-                        <button onClick={resetFm}
-                          style={{ ...softBtnT, minHeight:42 }}>
-                          Start Over
-                        </button>
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Stage 3: Result */}
-                  {fmStage === "result" && fmResult && (
-                    <div>
-                      <div style={{ marginBottom:12 }}>
-                        <div style={{ color: theme.onGreen, fontWeight:700, fontSize: isMobile ? 14 : 13 }}>✓ {fmResult.updated} boundaries imported to existing fields</div>
-                        <div style={{ color: theme.blue, fontWeight:700, fontSize: isMobile ? 14 : 13 }}>✓ {fmResult.created} new fields created</div>
-                      </div>
-                      {isMobile ? (
-                        <div style={{ background: theme.fill, borderRadius:12, marginBottom:12, maxHeight:320, overflowY:"auto" }}>
-                          {fmResult.rows.map((r, i) => (
-                            <div key={i} style={{ display:"flex", justifyContent:"space-between", gap:10, padding:"9px 12px", borderTop: i ? `1px solid ${theme.divider}` : "none", fontSize:13 }}>
-                              <span style={{ color: theme.ink, fontWeight:600, minWidth:0, overflow:"hidden", textOverflow:"ellipsis", whiteSpace:"nowrap" }}>{r.name}</span>
-                              <span style={{ color: r.outcome.startsWith("Skipped") ? theme.mut : theme.onGreen, fontSize:12, fontWeight:600, flexShrink:0 }}>{r.outcome}</span>
-                            </div>
-                          ))}
-                        </div>
-                      ) : (
-                      <div style={{ overflowX:"auto", marginBottom:12 }}>
-                        <table style={{ width:"100%", borderCollapse:"collapse", fontSize:12 }}>
-                          <thead>
-                            <tr>
-                              <th style={th}>Field Name</th>
-                              <th style={th}>Outcome</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {fmResult.rows.map((r, i) => (
-                              <tr key={i} style={{ borderBottom:`1px solid ${theme.divider}` }}>
-                                <td style={td}>{r.name}</td>
-                                <td style={{ ...td, color: theme.onGreen, fontWeight:600 }}>{r.outcome}</td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                      )}
-                      <button onClick={resetFm}
-                        style={{ ...addBtnT(), width:"100%", minHeight:46, fontSize:14 }}>
-                        Done
-                      </button>
-                    </div>
-                  )}
-                </div>
-              );
-            })()}
-
-            {/* Only from the mapping step on: dropping a CSV in the box above is how
-                this starts now, so an idle "Import from CSV" card would be the second
-                of the two front doors the box replaced. */}
-            {csvStage !== "idle" && (
-            <div style={{...cardT, padding: isMobile ? "10px 10px" : "18px 20px"}}>
-              <div style={sectionTitleT}>Import Fields from CSV</div>
-
-              {csvStage === "mapping" && (
-                <div>
-                  <div style={{ ...noteT, marginBottom:12 }}>
-                    <strong style={isMobile ? { color: theme.ink } : undefined}>{csvRows.length} rows found.</strong> Map each column to its data type. Only Field Name is required.
-                  </div>
-
-                  <div style={{ display:"grid", gridTemplateColumns: isMobile ? "1fr" : "1fr 1fr", gap:10, marginBottom:14 }}>
-                    {[
-                      { key:"nameCol",  label:"Field Name", required:true  },
-                      { key:"acresCol", label:"Acres",                  required:false },
-                      { key:"cropCol",  label:"Crop",                   required:false },
-                      { key:"coordCol", label:"Combined Lat/Long",      required:false, hint:'e.g. "26.44, -97.90"' },
-                      { key:"latCol",   label:"Latitude (separate col)", required:false },
-                      { key:"lngCol",   label:"Longitude (separate col)",required:false },
-                    ].map(({ key, label, required, hint }) => (
-                      <div key={key}>
-                        <label style={isMobile ? { ...labelT, marginBottom:5 } : { ...labelT, fontSize:11 }}>
-                          {label}{required && <span style={{ color: theme.red }}> *</span>}
-                          {hint && <span style={{ fontWeight:400, color: theme.mut, marginLeft:5, fontSize:10, textTransform: isMobile ? "none" : undefined }}>{hint}</span>}
-                        </label>
-                        <select value={csvColMap[key]}
-                          onChange={e => setCsvColMap(m => ({ ...m, [key]: e.target.value }))}
-                          style={isMobile ? sel : { ...inp, fontSize:12, width:"100%" }}>
-                          <option value="">— {required ? "select column" : "not used"} —</option>
-                          {csvHeaders.map(h => (
-                            <option key={h} value={h}>{h}
-                              {csvRows[0]?.[h] ? ` (e.g. "${String(csvRows[0][h]).slice(0,25)}")` : ""}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                    ))}
-                  </div>
-
-                  {/* Crop name review — for values not in CROPS_LIST */}
-                  {csvColMap.cropCol && (() => {
-                    const rawCrops = [...new Set(
-                      csvRows.map(r => r[csvColMap.cropCol]?.trim()).filter(Boolean)
-                    )];
-                    const unknownCrops = rawCrops.filter(c => !CROPS_LIST.includes(c) && !orgCrops.includes(c));
-                    if (!unknownCrops.length) return null;
-                    return (
-                      <div style={{ background: theme.tintAmber, border:`1.5px solid ${theme.amber}`, borderRadius:14, padding:"11px 12px", marginBottom:12 }}>
-                        <div style={{ fontSize: isMobile ? 13 : 12, fontWeight:700, color: theme.amber, marginBottom: isMobile ? 10 : 8, lineHeight: isMobile ? 1.4 : undefined }}>
-                          ⚠ {unknownCrops.length} crop name{unknownCrops.length > 1 ? "s" : ""} not in the standard list — map each one or add as custom.
-                        </div>
-                        {unknownCrops.map(raw => (
-                          <div key={raw} style={{ display:"flex", alignItems:"center", gap:8, marginBottom: isMobile ? 8 : 6, flexWrap:"wrap" }}>
-                            <code style={{ ...badgeT(theme.card, theme.amber), fontSize:13, fontFamily:"'Space Grotesk',monospace" }}>{raw}</code>
-                            <span style={{ fontSize:11, color: theme.amber }}>→</span>
-                            <select
-                              value={csvCropMap[raw] ?? "__keep__"}
-                              onChange={e => setCsvCropMap(prev => ({ ...prev, [raw]: e.target.value === "__keep__" ? undefined : e.target.value }))}
-                              style={isMobile ? { ...sel, flex:"1 1 100%", padding:"8px 10px" } : { ...sel, fontSize:13, flex:1, minWidth:180, padding:"6px 8px" }}>
-                              <option value="__keep__">Add "{raw}" as a new custom crop</option>
-                              <optgroup label="Map to standard crop:">
-                                {CROPS_LIST.map(c => (
-                                  <option key={c} value={c}>{c}</option>
-                                ))}
-                              </optgroup>
-                            </select>
-                          </div>
-                        ))}
-                      </div>
-                    );
-                  })()}
-
-                  {/* Preview with row selection for merging */}
-                  {csvColMap.nameCol && (() => {
-                    const mergedIndices = new Set(csvMergeGroups.flatMap(g => g.indices));
-                    const selNames = [...csvSelected].map(i => csvRows[i]?.[csvColMap.nameCol]?.trim()).filter(Boolean);
-                    const selAcres = [...csvSelected].reduce((s, i) => s + (parseNum(csvRows[i]?.[csvColMap.acresCol]) || 0), 0);
-                    return (
-                      <div style={{ marginBottom:12 }}>
-                        <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center", marginBottom: isMobile ? 8 : 6, gap:8 }}>
-                          <span style={{ ...labelT, marginBottom:0 }}>
-                            Preview — {csvRows.length} rows ({csvSelected.size > 0 ? `${csvSelected.size} selected` : isMobile ? "tap rows to merge" : "check rows to merge"})
-                          </span>
-                          {csvSelected.size >= 2 && (
-                            <button onClick={() => {
-                              const indices = [...csvSelected];
-                              const name = csvRows[indices[0]]?.[csvColMap.nameCol]?.trim() || "";
-                              const acres = indices.reduce((s, i) => s + (parseNum(csvRows[i]?.[csvColMap.acresCol]) || 0), 0);
-                              setCsvMergeGroups(prev => [...prev, { name, indices, acres: Math.round(acres * 100) / 100 }]);
-                              setCsvSelected(new Set());
-                            }} style={{ ...softBtnT, background: theme.blue, color: theme.card, flexShrink:0 }}>
-                              Merge {csvSelected.size} rows →
-                            </button>
-                          )}
-                        </div>
-
-                        {/* Merged groups */}
-                        {csvMergeGroups.map((g, gi) => (
-                          <div key={gi} style={{ background: theme.tintBlue, border:`1.5px solid ${theme.blue}`, borderRadius:12, padding:"9px 11px", marginBottom:8, display:"flex", alignItems:"center", gap:8, flexWrap:"wrap" }}>
-                            <span style={{ fontSize: isMobile ? 12.5 : 11, color: theme.blue, fontWeight:700 }}>Merged group {gi+1}:</span>
-                            <select value={g.name} onChange={e => setCsvMergeGroups(prev => prev.map((x,i) => i===gi ? {...x, name: e.target.value} : x))}
-                              style={isMobile ? { ...sel, flex:"1 1 100%", order:3, padding:"8px 10px" } : { ...sel, width:"auto", fontSize:13, padding:"5px 8px" }}>
-                              {g.indices.map(idx => {
-                                const n = csvRows[idx]?.[csvColMap.nameCol]?.trim();
-                                return n ? <option key={idx} value={n}>{n}</option> : null;
-                              })}
-                            </select>
-                            <span style={{ fontSize: isMobile ? 12 : 11, color: theme.ink2, fontFamily: isMobile ? "'Space Grotesk',monospace" : "inherit" }}>{g.acres.toFixed(1)} ac combined</span>
-                            <button onClick={() => setCsvMergeGroups(prev => prev.filter((_,i) => i!==gi))} aria-label={`Undo merged group ${gi+1}`}
-                              style={{ ...delBtnT, background: theme.card, marginLeft:"auto" }}>×</button>
-                          </div>
-                        ))}
-
-                        {/* Mobile: rows as cards — tap to select for merging (same set as the desktop checkboxes) */}
-                        {isMobile ? (
-                          <div style={{ display:"flex", flexDirection:"column", gap:6, maxHeight:420, overflowY:"auto" }}>
-                            {csvRows.map((row, i) => {
-                              const isMerged = mergedIndices.has(i);
-                              const isSelected = csvSelected.has(i);
-                              const name = row[csvColMap.nameCol]?.trim();
-                              const acres = csvColMap.acresCol ? parseNum(row[csvColMap.acresCol]) : null;
-                              const crop  = csvColMap.cropCol  ? row[csvColMap.cropCol] : "";
-                              const exists = name && fieldLibrary.find(f => f.name.toLowerCase() === name.toLowerCase());
-                              const toggle = () => setCsvSelected(prev => {
-                                const s = new Set(prev);
-                                s.has(i) ? s.delete(i) : s.add(i);
-                                return s;
-                              });
-                              return (
-                                <div key={i} onClick={isMerged ? undefined : toggle} role={isMerged ? undefined : "checkbox"} aria-checked={isMerged ? undefined : isSelected}
-                                  style={{ display:"flex", alignItems:"center", gap:10, padding:"9px 11px", borderRadius:12, cursor: isMerged ? "default" : "pointer",
-                                    background: isSelected ? theme.tintBlue : theme.fill, border:`1.5px solid ${isSelected ? theme.blue : "transparent"}`, opacity: isMerged ? 0.45 : 1 }}>
-                                  <span style={{ width:22, height:22, borderRadius:7, flexShrink:0, display:"flex", alignItems:"center", justifyContent:"center",
-                                    background: isSelected ? theme.blue : theme.card, border: isSelected ? "none" : `1.5px solid ${theme.dash}`, boxSizing:"border-box", color: theme.card }}>
-                                    {isSelected && <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M5 12l5 5 9-10" /></svg>}
-                                  </span>
-                                  <div style={{ flex:1, minWidth:0 }}>
-                                    <div style={{ fontSize:14, fontWeight:700, color: name ? theme.ink : theme.mut, overflow:"hidden", textOverflow:"ellipsis", whiteSpace:"nowrap" }}>{name || "— no name —"}</div>
-                                    <div style={{ fontSize:11.5, color: theme.mut }}>
-                                      <span style={{ fontFamily:"'Space Grotesk',monospace" }}>{acres != null ? `${acres.toFixed(1)} ac` : "— ac"}</span>{crop ? ` · ${crop}` : ""}
-                                    </div>
-                                  </div>
-                                  {isMerged ? <span style={badgeT(theme.tintBlue, theme.blue)}>merged</span>
-                                  : !name ? <span style={badgeT(theme.tintRed, theme.red)}>skip</span>
-                                  : exists ? <span style={badgeT(theme.tintAmber, theme.amber)}>update</span>
-                                  : <span style={badgeT(theme.tintGreen, theme.onGreen)}>add</span>}
-                                </div>
-                              );
-                            })}
-                          </div>
-                        ) : (
-                        <div style={{ overflowX:"auto" }}>
-                          <table style={{ width:"100%", borderCollapse:"collapse", fontSize:11 }}>
-                            <thead>
-                              <tr>
-                                <th style={{ ...th, fontSize:10, width:24 }}></th>
-                                {["Field Name","Acres","Crop","Action"].map(h => (
-                                  <th key={h} style={{ ...th, fontSize:10 }}>{h}</th>
-                                ))}
-                              </tr>
-                            </thead>
-                            <tbody>
-                              {csvRows.map((row, i) => {
-                                const isMerged = mergedIndices.has(i);
-                                const isSelected = csvSelected.has(i);
-                                const name = row[csvColMap.nameCol]?.trim();
-                                const acres = csvColMap.acresCol ? parseNum(row[csvColMap.acresCol]) : null;
-                                const crop  = csvColMap.cropCol  ? row[csvColMap.cropCol] : "";
-                                const exists = name && fieldLibrary.find(f => f.name.toLowerCase() === name.toLowerCase());
-                                return (
-                                  <tr key={i} style={{ borderBottom:`1px solid ${theme.divider}`, opacity: isMerged ? 0.35 : 1,
-                                    background: isSelected ? theme.tintBlue : "transparent" }}>
-                                    <td style={{ padding:"3px 4px" }}>
-                                      {!isMerged && (
-                                        <input type="checkbox" checked={isSelected}
-                                          onChange={e => setCsvSelected(prev => {
-                                            const s = new Set(prev);
-                                            e.target.checked ? s.add(i) : s.delete(i);
-                                            return s;
-                                          })} />
-                                      )}
-                                    </td>
-                                    <td style={td}>{name || <span style={{ color: theme.mut }}>—</span>}</td>
-                                    <td style={td}>{acres?.toFixed(1) ?? "—"}</td>
-                                    <td style={td}>{crop || "—"}</td>
-                                    <td style={td}>
-                                      {isMerged ? <span style={{ fontSize:10, color: theme.blue, fontWeight:700 }}>merged</span>
-                                      : !name ? <span style={{ color: theme.red, fontSize:10 }}>skip</span>
-                                      : exists ? <span style={{ background: theme.tintAmber, color: theme.amber, borderRadius:3, padding:"1px 5px", fontSize:10, fontWeight:700 }}>update</span>
-                                      : <span style={{ background: theme.tintGreen, color: theme.onGreen, borderRadius:3, padding:"1px 5px", fontSize:10, fontWeight:700 }}>add</span>}
-                                    </td>
-                                  </tr>
-                                );
-                              })}
-                            </tbody>
-                          </table>
-                        </div>
-                        )}
-                      </div>
-                    );
-                  })()}
-
-                  <div style={{ display:"flex", gap:8, flexWrap:"wrap" }}>
-                    <button
-                      disabled={!csvColMap.nameCol || csvImporting}
-                      onClick={runCSVImport}
-                      style={{ ...addBtnT(!!csvColMap.nameCol && !csvImporting), flex:1, minHeight:46, fontSize:14 }}>
-                      {csvImporting ? "Importing…" : `Import ${csvRows.length - new Set(csvMergeGroups.flatMap(g=>g.indices)).size + csvMergeGroups.length} rows`}
-                    </button>
-                    <button onClick={() => { setCsvStage("idle"); setCsvRows([]); setCsvHeaders([]); setCsvMergeGroups([]); setCsvSelected(new Set()); }}
-                      style={{ ...softBtnT, minHeight:46, fontSize:14 }}>
-                      Cancel
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
+            {/* One importer for every field file. On phones it shows nothing until a
+                file is picked from the add sheet; then the review appears here. */}
+            {isOwner && (
+              <FieldImport ref={fieldImporter} theme={theme} isMobile={isMobile} showDrop={!isMobile}
+                ui={{ cardT, sectionTitleT, labelT, sel, noteT, softBtnT, badgeT, addBtnT, toggleCardT }}
+                fieldLibrary={fieldLibrary} setFieldLibrary={setFieldLibrary} supabase={supabase}
+                orgId={currentOrg?.id} userId={session.user.id} orgCrops={orgCrops} saveOrgCrops={saveOrgCrops}
+                cropsList={CROPS_LIST} showToast={showToast}
+                cropYear={cropIdx.started ? { year: cropIdx.currentYear, rowOf: cropIdx.currentRow } : null}
+                onCropRows={async () => { const { rows, error } = await loadFieldCrops(supabase, currentOrg?.id); if (!error) setFieldCrops(rows); }} />
             )}
+            {!isMobile && (<>
 
             {!isMobile && (
             <div style={{...cardT, padding: isMobile ? "10px 10px" : "18px 20px"}}>
@@ -7153,6 +6166,15 @@ export default function App() {
             </div>
             )}
             </>)}
+
+            {/* ── Crop year: start a new year, plan and record each field's crop ── */}
+            {fieldCrops && (
+              <CropYears theme={theme} isMobile={isMobile}
+                ui={{ cardT, sectionTitleT, labelT, noteT, softBtnT, badgeT, inp, sel, pillBtn }}
+                fields={fieldLibrary} setFieldLibrary={setFieldLibrary} rows={fieldCrops} setRows={setFieldCrops} idx={cropIdx}
+                supabase={supabase} orgId={currentOrg?.id} isOwner={isOwner} orgCrops={orgCrops}
+                traitsFor={traitsFor} showToast={showToast} />
+            )}
 
             {/* ── Crop Season Status ──────────────────────────────────────────── */}
             {(() => {
@@ -7339,10 +6361,8 @@ export default function App() {
                   title="No fields yet"
                   blurb="Fields are what a ticket is written against. Importing is almost always quicker than typing — a boundary file brings the acreage across with it."
                   actions={isOwner ? [
-                    { label: "Import a boundary file", desc: "A shapefile .zip from FarmMobile, Climate, Granular or the FSA",
-                      onClick: () => fmFileRef.current?.click() },
-                    { label: "Import a CSV", desc: "Any spreadsheet with a field name and acreage",
-                      onClick: () => fieldFileRef.current?.click() },
+                    { label: "Import a file", desc: "Boundaries or a field list from John Deere, FieldView, Case IH, Ag Leader, FarmMobile, the FSA, Excel or CSV",
+                      onClick: () => fieldImporter.current?.pickFile() },
                   ] : []}
                 />
               )}
@@ -7363,6 +6383,10 @@ export default function App() {
                               <label style={{ ...labelT, fontSize:10 }}>Field Name</label>
                               <input value={editFieldDraft.name||""} onChange={e=>setEditFieldDraft(d=>({...d,name:e.target.value}))} style={inp} />
                             </div>
+                            <div>
+                              <label style={{ ...labelT, fontSize:10 }}>Farm</label>
+                              <input value={editFieldDraft.farm||""} onChange={e=>setEditFieldDraft(d=>({...d,farm:e.target.value}))} style={inp} placeholder="Optional — groups fields" />
+                            </div>
                             <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:9 }}>
                               <div>
                                 <label style={{ ...labelT, fontSize:10 }}>Crop</label>
@@ -7372,10 +6396,7 @@ export default function App() {
                                   {editCrop && !orgCrops.includes(editCrop) && <option value={editCrop}>{editCrop} (current)</option>}
                                 </select>
                               </div>
-                              <div>
-                                <label style={{ ...labelT, fontSize:10 }}>Acres</label>
-                                <input type="number" value={editFieldDraft.acres||""} onChange={e=>setEditFieldDraft(d=>({...d,acres:e.target.value}))} style={inp} min="0" step="0.1" />
-                              </div>
+                              <AcresInput field={f} draft={editFieldDraft} setDraft={setEditFieldDraft} inp={inp} labelT={labelT} theme={theme} />
                             </div>
                           </div>
                           {CROP_TRAITS[editCrop] && (
@@ -7399,10 +6420,15 @@ export default function App() {
                             <button onClick={() => setEditingFieldId(null)} style={{ flex:1, padding:10, borderRadius:10, border:`1.5px solid ${theme.inputLine}`, background: theme.card, color: theme.ink2, fontWeight:700, fontSize:13, cursor:"pointer" }}>Cancel</button>
                             <button onClick={saveFieldEdit} style={{ flex:1, padding:10, borderRadius:10, border:"none", background: theme.green, color:"#fff", fontWeight:700, fontSize:13, cursor:"pointer" }}>Save</button>
                           </div>
-                          {/* Delete lives here, not on every row next to Edit, so a slip can't reach it */}
-                          <button onClick={() => { setEditingFieldId(null); deleteField(f.id); }} style={{
-                            width:"100%", marginTop:10, padding:11, borderRadius:10, border:"none", background: theme.tintRed,
-                            color: theme.red, fontWeight:700, fontSize:13, cursor:"pointer", fontFamily:"inherit" }}>Delete field</button>
+                          {/* Drift and Delete live here, not on every row, so a slip can't reach them */}
+                          <div style={{ display:"flex", gap:8, marginTop:10 }}>
+                            <button onClick={() => { setEditingFieldId(null); setDriftFieldId(f.id); }} style={{
+                              flex:1, padding:11, borderRadius:10, border:"none", background: theme.tintAmber,
+                              color: theme.amber, fontWeight:700, fontSize:13, cursor:"pointer", fontFamily:"inherit" }}>Drift risks</button>
+                            <button onClick={() => { setEditingFieldId(null); deleteField(f.id); }} style={{
+                              flex:1, padding:11, borderRadius:10, border:"none", background: theme.tintRed,
+                              color: theme.red, fontWeight:700, fontSize:13, cursor:"pointer", fontFamily:"inherit" }}>Delete field</button>
+                          </div>
                         </div>
                       );
                     }
@@ -7429,7 +6455,12 @@ export default function App() {
                         )}
                         <div style={{ flex:1, minWidth:0 }}>
                           <div style={{ fontSize:14, fontWeight:700, color: theme.ink }}>{f.name}</div>
-                          <div style={{ fontSize:11.5, color: theme.mut, marginBottom:6 }}>{f.crop || "No crop set"}</div>
+                          <div style={{ fontSize:11.5, color: theme.mut, marginBottom:6 }}>{[f.farm, f.crop || "No crop set"].filter(Boolean).join(" · ")}</div>
+                          {sharedBoundary.has(f.id) && (
+                            <div style={{ fontSize:11, color: theme.blue, fontWeight:700, marginTop:-3, marginBottom:6 }}>
+                              Boundary shared with {sharedBoundary.get(f.id).map(o => o.name).join(", ")}
+                            </div>
+                          )}
                           {fieldTraits.length > 0 && (
                             <div style={{ display:"flex", flexWrap:"wrap", gap:5 }}>
                               {fieldTraits.map(t => <span key={t} style={{ background: theme.tintBlue, color: theme.blue, borderRadius:6, padding:"3px 8px", fontSize:10.5, fontWeight:700, whiteSpace:"nowrap" }}>{t}</span>)}
@@ -7440,20 +6471,18 @@ export default function App() {
                           )}
                         </div>
                         <div style={{ display:"flex", flexDirection:"column", alignItems:"flex-end", gap:8 }}>
-                          <span style={{ fontFamily:"'Space Grotesk',monospace", fontSize:14, fontWeight:700, color: theme.onGreen }}>
+                          <span style={{ fontFamily:"'Space Grotesk',monospace", fontSize:14, fontWeight:700, color: theme.onGreen, whiteSpace:"nowrap" }}>
                             {isMetric ? (parseFloat(f.acres||0)*0.404686).toFixed(1) : parseFloat(f.acres||0).toFixed(1)}
+                            <AcresEditedTag field={f} theme={theme} />
                           </span>
-                          {!merging && <div style={{ display:"flex", gap:6 }}>
-                            {!isViewer && (
-                              <button onClick={() => setDriftFieldId(driftFieldId === f.id ? null : f.id)} aria-label={`Drift risks for ${f.name}`} title="Drift risks"
-                                style={{ height:38, borderRadius:9, background: driftFieldId === f.id ? theme.tintAmber : theme.fill, border:"none", cursor:"pointer",
-                                  color: driftFieldId === f.id ? theme.amber : theme.ink2, fontSize:12.5, fontWeight:800, padding:"0 11px", fontFamily:"inherit" }}>Drift</button>
-                            )}
-                            <button onClick={() => { setEditingFieldId(f.id); setEditFieldDraft({...f, traits: f.traits||[]}); }} aria-label={`Edit ${f.name}`}
-                              style={{ width:38, height:38, borderRadius:9, background: theme.fill, border:"none", cursor:"pointer", color: theme.ink2, display:"flex", alignItems:"center", justifyContent:"center" }}>
-                              <svg width="16" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4z" /><path d="M14 6l4 4" /></svg>
-                            </button>
-                          </div>}
+                          {!merging && (isOwner ? (
+                            <button onClick={() => { setEditingFieldId(f.id); setEditFieldDraft({...f, traits: f.traits||[]}); setDriftFieldId(null); }} aria-label={`Edit ${f.name}`}
+                              style={{ height:38, borderRadius:9, background: theme.fill, border:"none", cursor:"pointer", color: theme.ink2, fontSize:12.5, fontWeight:800, padding:"0 13px", fontFamily:"inherit" }}>Edit</button>
+                          ) : !isViewer && (
+                            <button onClick={() => setDriftFieldId(driftFieldId === f.id ? null : f.id)} aria-label={`Drift risks for ${f.name}`}
+                              style={{ height:38, borderRadius:9, background: driftFieldId === f.id ? theme.tintAmber : theme.fill, border:"none", cursor:"pointer",
+                                color: driftFieldId === f.id ? theme.amber : theme.ink2, fontSize:12.5, fontWeight:800, padding:"0 11px", fontFamily:"inherit" }}>Drift</button>
+                          ))}
                         </div>
                       </div>
                       {driftFieldId === f.id && !merging && (
@@ -7481,11 +6510,13 @@ export default function App() {
                         const editTraits = editFieldDraft.traits || [];
                         return (
                           <tr key={f.id} style={{ background: theme.fieldTint }}>
-                            <td style={td} colSpan={6}>
+                            <td style={td} colSpan={7 + (isOwner && fieldMergeMode ? 1 : 0)}>
                               <div style={{ display:"grid", gridTemplateColumns: isMobile ? "1fr 1fr" : "2fr 1fr 1fr auto", gap:6, alignItems:"end", padding:"4px 0" }}>
                                 <div>
                                   <label style={{ ...labelT, fontSize:10 }}>Field Name</label>
                                   <input value={editFieldDraft.name||""} onChange={e=>setEditFieldDraft(d=>({...d,name:e.target.value}))} style={{ ...inp, fontSize:13, padding:"6px 8px" }} />
+                                  <label style={{ ...labelT, fontSize:10, marginTop:6 }}>Farm</label>
+                                  <input value={editFieldDraft.farm||""} onChange={e=>setEditFieldDraft(d=>({...d,farm:e.target.value}))} style={{ ...inp, fontSize:13, padding:"6px 8px" }} placeholder="Optional" />
                                 </div>
                                 <div>
                                   <label style={{ ...labelT, fontSize:10 }}>Crop</label>
@@ -7495,10 +6526,7 @@ export default function App() {
                                     {editCrop && !orgCrops.includes(editCrop) && <option value={editCrop}>{editCrop} (current)</option>}
                                   </select>
                                 </div>
-                                <div>
-                                  <label style={{ ...labelT, fontSize:10 }}>Acres</label>
-                                  <input type="number" value={editFieldDraft.acres||""} onChange={e=>setEditFieldDraft(d=>({...d,acres:e.target.value}))} style={{ ...inp, fontSize:12, padding:"3px 6px", width:70 }} min="0" step="0.1" />
-                                </div>
+                                <AcresInput field={f} draft={editFieldDraft} setDraft={setEditFieldDraft} inp={inp} labelT={labelT} theme={theme} compact />
                                 <div style={{ display:"flex", gap:4, alignItems:"flex-end", paddingBottom:1 }}>
                                   <button onClick={saveFieldEdit} style={{ background: theme.green, color:"#fff", border:"none", borderRadius:4, padding:"4px 10px", cursor:"pointer", fontSize:12, fontWeight:700 }}>Save</button>
                                   <button onClick={() => setEditingFieldId(null)} style={{ background:"none", border:`1px solid ${theme.inputLine}`, borderRadius:4, padding:"4px 8px", cursor:"pointer", fontSize:12 }}>Cancel</button>
@@ -7524,6 +6552,17 @@ export default function App() {
                               {NON_GMO_CROPS.includes(editCrop) && (
                                 <div style={{ marginTop:4, fontSize:11, color: theme.amber }}>⚠ Non-GMO — grass herbicide applications will be flagged.</div>
                               )}
+                              {/* Less-used and risky actions live in the editor, not on every row */}
+                              <div style={{ display:"flex", gap:8, alignItems:"center", marginTop:10, paddingTop:8, borderTop:`1px solid ${theme.divider}` }}>
+                                <button onClick={() => { setEditingFieldId(null); setDriftFieldId(f.id); }}
+                                  style={{ background: theme.tintAmber, color: theme.amber, border:"none", borderRadius:5, padding:"4px 10px", cursor:"pointer", fontSize:12, fontWeight:700, fontFamily:"inherit" }}>Drift risks</button>
+                                <button onClick={() => { setEditingFieldId(null); setCopyBoundaryTargetId(f.id); setBoundarySearch(""); }}
+                                  style={{ background: theme.fill, color: theme.ink2, border:"none", borderRadius:5, padding:"4px 10px", cursor:"pointer", fontSize:12, fontWeight:700, fontFamily:"inherit" }}>
+                                  {f.boundary ? "Change boundary" : "Copy boundary from another field"}</button>
+                                <span style={{ flex:1 }} />
+                                <button onClick={() => { setEditingFieldId(null); deleteField(f.id); }}
+                                  style={{ background:"none", color: theme.red, border:`1px solid ${theme.red}`, borderRadius:5, padding:"4px 10px", cursor:"pointer", fontSize:12, fontWeight:700, fontFamily:"inherit" }}>Delete field</button>
+                              </div>
                             </td>
                           </tr>
                         );
@@ -7549,9 +6588,9 @@ export default function App() {
                                   })} />
                               </td>
                             )}
-                            <td style={{ ...td, fontWeight:600 }}>{f.name}</td>
+                            <td style={{ ...td, fontWeight:600 }}>{f.name}{f.farm && <div style={{ fontSize:11.5, fontWeight:500, color: theme.mut }}>{f.farm}</div>}</td>
                             <td style={td}>{f.crop ? <span style={{ background: theme.tintGreen,color: theme.onGreen,borderRadius:3,padding:"1px 6px",fontWeight:700,fontSize:11 }}>{f.crop}</span> : <span style={{color: theme.mut}}>—</span>}</td>
-                            <td style={{ ...td, color: theme.onGreen, fontWeight:700 }}>{isMetric ? (parseFloat(f.acres||0)*0.404686).toFixed(1) : parseFloat(f.acres||0).toFixed(1)}</td>
+                            <td style={{ ...td, color: theme.onGreen, fontWeight:700, whiteSpace:"nowrap" }}>{isMetric ? (parseFloat(f.acres||0)*0.404686).toFixed(1) : parseFloat(f.acres||0).toFixed(1)}<AcresEditedTag field={f} theme={theme} /></td>
                             <td style={td}>
                               {fieldTraits.length > 0
                                 ? <div style={{ display:"flex", gap:3, flexWrap:"wrap" }}>{fieldTraits.map(t => <span key={t} style={{ background: theme.tintBlue, color: theme.blue, borderRadius:3, padding:"1px 5px", fontSize:10, fontWeight:700 }}>{t}</span>)}</div>
@@ -7566,19 +6605,22 @@ export default function App() {
                               {f.boundary
                                 ? <span style={{ background: theme.tintGreen, color: theme.onGreen, borderRadius:4, padding:"1px 7px", fontSize:10, fontWeight:700 }}>✓ boundary</span>
                                 : <span style={{ color: theme.mut, fontSize:11 }}>—</span>}
+                              {sharedBoundary.has(f.id) && (
+                                <div style={{ fontSize:10.5, color: theme.blue, fontWeight:700, marginTop:3 }}
+                                  title="These fields use the same boundary. Maps draw it once with a dashed edge and name both.">
+                                  Shared with {sharedBoundary.get(f.id).map(o => o.name).join(", ")}
+                                </div>
+                              )}
                             </td>
                             <td style={{ ...td, whiteSpace:"nowrap" }}>
-                              {!isViewer && (
-                                <button onClick={() => setDriftFieldId(driftFieldId === f.id ? null : f.id)} title="Drift risks"
-                                  style={{ background: driftFieldId === f.id ? theme.tintAmber : "none", border:"none", borderRadius:5, cursor:"pointer", color: theme.amber, fontSize:11.5, fontWeight:800, marginRight:4, padding:"2px 6px" }}>Drift</button>
+                              {isOwner ? (
+                                <button onClick={() => { setEditingFieldId(f.id); setEditFieldDraft({...f, traits: f.traits||[]}); setCopyBoundaryTargetId(null); setDriftFieldId(null); }}
+                                  aria-label={`Edit ${f.name}`}
+                                  style={{ background: theme.fill, border:"none", borderRadius:5, cursor:"pointer", color: theme.ink2, fontSize:12, fontWeight:700, padding:"3px 11px", fontFamily:"inherit" }}>Edit</button>
+                              ) : !isViewer && (
+                                <button onClick={() => setDriftFieldId(driftFieldId === f.id ? null : f.id)}
+                                  style={{ background: driftFieldId === f.id ? theme.tintAmber : "none", border:"none", borderRadius:5, cursor:"pointer", color: theme.amber, fontSize:11.5, fontWeight:800, padding:"2px 6px", fontFamily:"inherit" }}>Drift</button>
                               )}
-                              <button onClick={() => { setEditingFieldId(f.id); setEditFieldDraft({...f, traits: f.traits||[]}); setCopyBoundaryTargetId(null); }} style={{ background:"none", border:"none", cursor:"pointer", color: theme.onGreen, fontSize:13, marginRight:4 }} title="Edit">✏</button>
-                              <button
-                                onClick={() => { setCopyBoundaryTargetId(isCopying ? null : f.id); setBoundarySearch(""); setEditingFieldId(null); }}
-                                title={f.boundary ? "Reassign boundary" : "Copy boundary from another field"}
-                                style={{ background:"none", border:"none", cursor:"pointer", fontSize:13, marginRight:4, color: isCopying ? theme.amber : theme.mut }}
-                              >⇄</button>
-                              <button onClick={() => deleteField(f.id)} style={{ background:"none", border:"none", cursor:"pointer", color: theme.red, fontSize:16 }}>×</button>
                             </td>
                           </tr>
                           {driftFieldId === f.id && (
@@ -7737,10 +6779,10 @@ export default function App() {
 
               {addPersonOpen && (
                 // Phones: a bottom sheet. Desktop: a centered dialog.
-                <div style={{ position:"fixed", inset:0, zIndex:200, display:"flex", flexDirection:"column", justifyContent: isMobile ? "flex-end" : "center", alignItems: isMobile ? "stretch" : "center" }}>
+                <div style={{ position:"fixed", inset:0, zIndex:950, display:"flex", flexDirection:"column", justifyContent: isMobile ? "flex-end" : "center", alignItems: isMobile ? "stretch" : "center" }}>
                   <div onClick={() => setAddPersonOpen(false)} style={{ position:"absolute", inset:0, background:"rgba(10,20,14,0.45)" }} />
-                  <div role="dialog" aria-label="New applicator" style={{ position:"relative", background: theme.canvas, borderRadius: isMobile ? "26px 26px 0 0" : 20, padding: isMobile ? "16px 16px 26px" : "22px 22px 22px",
-                    width: isMobile ? "auto" : 440, boxSizing:"border-box", boxShadow:"0 -12px 40px rgba(0,0,0,0.28)", maxHeight:"85vh", overflowY:"auto" }}>
+                  <div role="dialog" aria-label="New applicator" style={{ position:"relative", background: theme.canvas, borderRadius: isMobile ? "26px 26px 0 0" : 20, padding: isMobile ? "16px 16px max(26px, calc(14px + env(safe-area-inset-bottom)))" : "22px 22px 22px",
+                    width: isMobile ? "auto" : 440, boxSizing:"border-box", boxShadow:"0 -12px 40px rgba(0,0,0,0.28)", maxHeight:"85dvh", overflowY:"auto", overscrollBehavior:"contain" }}>
                     {isMobile && <div style={{ width:40, height:4, borderRadius:999, background: theme.dash, margin:"0 auto 14px" }} />}
                     <div style={{ display:"flex", alignItems:"center", justifyContent:"space-between", marginBottom:16 }}>
                       <div style={{ fontSize:19, fontWeight:800, color: theme.ink }}>New applicator</div>
@@ -7850,18 +6892,18 @@ export default function App() {
         {view === "chemMgr" && (
           <div>
             <input ref={scanLabelRef} type="file" accept="image/*" capture="environment" onChange={scanLabel} style={{ display:"none" }}/>
-            <input ref={chemFileRef} type="file" accept=".csv" onChange={handleChemCSV} style={{ display:"none" }}/>
+            <input ref={chemFileRef} type="file" accept=".csv,.txt,.xlsx" onChange={handleChemCSV} style={{ display:"none" }}/>
 
             {!isMobile && (
             <div style={{...cardT, padding:"18px 20px"}}>
-              <div style={sectionTitleT}>Upload Chemical List (CSV)</div>
+              <div style={sectionTitleT}>Import Chemical List</div>
               <div style={{ fontSize:12.5, color: theme.ink2, marginBottom:12, lineHeight:1.55 }}>
-                CSV format: <code style={{ background: theme.tintGreen, color: theme.onGreen, padding:"1px 6px", borderRadius:5 }}>ID, Name, EPA #, REI, Unit, Formulation Type, Container Size, Active Ingredient, Price, Price Unit</code> — first row is header.<br/>
+                Any CSV or Excel product list works — a distributor's invoice export, another system's product list, or the template below. Columns are found by their headings (Product / Name, EPA Reg #, REI, Active Ingredient, Price…), in any order, and you'll see every change before it's saved.<br/>
                 <span style={{ fontSize:11.5, color: theme.mut }}>Download the library below, fill in <strong>Active Ingredient</strong> from the product labels, then re-upload — rows with a matching ID or name are <strong>updated in place</strong>, not duplicated. Values containing commas are fine.</span><br/>
                 <span style={{ fontSize:11.5, color: theme.mut }}>Unit options: <strong>oz</strong> (liquid fl oz), <strong>dry oz</strong> (dry ounce → shows lb+oz), <strong>lb</strong> &nbsp;·&nbsp; Form type: <strong>L, SC, CS, E, EC, S, WDG, WP, D, A</strong> &nbsp;·&nbsp; Container size in gal (oz) or lb (dry/lb); leave blank for tote/bulk &nbsp;·&nbsp; Price per <strong>gal</strong>, <strong>oz</strong>, <strong>lb</strong> or <strong>dry oz</strong> (Price Unit), optional</span>
               </div>
               <div style={{ display:"flex", gap:10, alignItems:"center" }}>
-                <button onClick={() => chemFileRef.current.click()} style={{ ...addBtnT(), minHeight:40, padding:"0 18px" }}>📂 Upload CSV</button>
+                <button onClick={() => chemFileRef.current.click()} style={{ ...addBtnT(), minHeight:40, padding:"0 18px" }}>📂 Import CSV / Excel</button>
                 <button onClick={downloadChemTemplateCSV} title="Blank CSV with the columns an import expects"
                   style={{ ...addBtnT(), minHeight:40, padding:"0 18px" }}>⬇ Template</button>
                 <button onClick={() => downloadChemLibraryCSV(chemicals, currentOrg?.name)} disabled={!chemicals.length} style={{
@@ -7872,6 +6914,59 @@ export default function App() {
               </div>
             </div>
             )}
+
+            {chemPreview && (() => {
+              const p = chemPreview;
+              const nNew = p.recs.filter(x => x.isNew).length;
+              const nUpd = p.recs.filter(x => !x.isNew && x.changed.length).length;
+              const nSame = p.recs.length - nNew - nUpd;
+              const list = p.recs.filter(x => x.isNew || x.changed.length);
+              return (
+                <div style={{ ...cardT, padding: isMobile ? 14 : "18px 20px", border:`1.5px solid ${theme.green}` }}>
+                  <div style={{ display:"flex", justifyContent:"space-between", alignItems:"flex-start", gap:10, marginBottom:8 }}>
+                    <div style={{ minWidth:0 }}>
+                      <div style={{ ...sectionTitleT, marginBottom:2 }}>Review chemical import</div>
+                      <div style={{ fontSize:12.5, color: theme.mut }}>{p.recs.length} products · {p.fileName}</div>
+                    </div>
+                    <button onClick={() => setChemPreview(null)} style={softBtnT}>Cancel</button>
+                  </div>
+                  <div style={{ background: theme.fill, borderRadius:10, padding:"9px 12px", fontSize:12.5, color: theme.ink2, marginBottom:10, lineHeight:1.5 }}>
+                    {p.positional
+                      ? <>No column names were recognized, so columns were read in the template's order (Name, EPA #, REI, Unit, Form, Container, Active ingredient, Price, Price unit). If that's wrong, add a header row and import again.</>
+                      : <><strong style={{ color: theme.ink }}>Columns read: </strong>{p.header.join(" · ")}</>}
+                  </div>
+                  <div style={{ display:"flex", gap:6, flexWrap:"wrap", marginBottom:10 }}>
+                    <span style={badgeT(theme.tintBlue, theme.blue)}>{nNew} new</span>
+                    <span style={badgeT(theme.tintGreen, theme.onGreen)}>{nUpd} updated</span>
+                    {nSame > 0 && <span style={badgeT(theme.fill, theme.mut)}>{nSame} already up to date</span>}
+                    {p.skipped > 0 && <span style={badgeT(theme.fill, theme.mut)}>{p.skipped} rows without a name skipped</span>}
+                    {p.epaChanged > 0 && <span style={badgeT(theme.tintAmber, theme.amber)}>{p.epaChanged} EPA # change{p.epaChanged > 1 ? "s" : ""} — check against the label</span>}
+                  </div>
+                  {p.badPrices.length > 0 && (
+                    <div style={{ fontSize:12.5, color: theme.amber, background: theme.tintAmber, borderRadius:10, padding:"8px 12px", marginBottom:10 }}>
+                      Price not loaded for {p.badPrices.join(", ")}: its price unit doesn't fit the product (use gal or oz for liquids, lb or dry oz for dry).
+                    </div>
+                  )}
+                  <div style={{ maxHeight:300, overflowY:"auto", marginBottom:12, border:`1px solid ${theme.line}`, borderRadius:10 }}>
+                    {list.map((x, i) => (
+                      <div key={i} style={{ display:"flex", justifyContent:"space-between", gap:10, padding:"8px 12px", borderTop: i ? `1px solid ${theme.divider}` : "none", fontSize:13 }}>
+                        <span style={{ minWidth:0 }}>
+                          <span style={{ fontWeight:700, color: theme.ink }}>{x.rec.name}</span>
+                          <span style={{ color: theme.mut, fontSize:12 }}> · EPA {x.rec.epa}{x.rec.rei ? ` · REI ${x.rec.rei}` : ""}</span>
+                          {!x.isNew && <div style={{ fontSize:11.5, color: theme.mut }}>Changes: {x.changed.join(", ")}</div>}
+                        </span>
+                        <span style={x.isNew ? badgeT(theme.tintBlue, theme.blue) : badgeT(theme.tintGreen, theme.onGreen)}>{x.isNew ? "New" : "Update"}</span>
+                      </div>
+                    ))}
+                    {!list.length && <div style={{ padding:12, fontSize:13, color: theme.mut }}>Everything in this file is already in your library.</div>}
+                  </div>
+                  <div style={{ fontSize:11.5, color: theme.mut, marginBottom:10 }}>EPA numbers, REIs and active ingredients feed your filed records — check them against the product labels.</div>
+                  <button disabled={!list.length} onClick={commitChemImport} style={{ ...addBtnT(!!list.length), width:"100%", minHeight:46, fontSize:14 }}>
+                    {list.length ? `Import — ${[nNew && `add ${nNew}`, nUpd && `update ${nUpd}`].filter(Boolean).join(", ")}` : "Nothing to change"}
+                  </button>
+                </div>
+              );
+            })()}
 
             {isMobile ? (
               isOwner && (
@@ -7980,9 +7075,10 @@ export default function App() {
             )}
 
             {isMobile && addChemOpen && (
-              <div style={{ position:"fixed", inset:0, zIndex:200, display:"flex", flexDirection:"column", justifyContent:"flex-end" }}>
+              <div style={{ position:"fixed", inset:0, zIndex:950, display:"flex", flexDirection:"column", justifyContent:"flex-end" }}>
                 <div onClick={() => setAddChemOpen(false)} style={{ position:"absolute", inset:0, background:"rgba(10,20,14,0.45)" }} />
-                <div style={{ position:"relative", background: theme.canvas, borderRadius:"26px 26px 0 0", padding:"16px 16px 26px", boxShadow:"0 -12px 40px rgba(0,0,0,0.28)", maxHeight:"85vh", overflowY:"auto" }}>
+                {/* Above the bottom nav (z 900), or it covers Save. dvh so the iOS toolbar and keyboard don't push Save off-screen. */}
+                <div style={{ position:"relative", background: theme.canvas, borderRadius:"26px 26px 0 0", padding:"16px 16px max(26px, calc(14px + env(safe-area-inset-bottom)))", boxShadow:"0 -12px 40px rgba(0,0,0,0.28)", maxHeight:"85dvh", overflowY:"auto", overscrollBehavior:"contain", WebkitOverflowScrolling:"touch" }}>
                   <div style={{ width:40, height:4, borderRadius:999, background: theme.dash, margin:"0 auto 14px" }} />
                   <div style={{ display:"flex", alignItems:"center", justifyContent:"space-between", marginBottom:16 }}>
                     <div style={{ fontSize:19, fontWeight:800, color: theme.ink }}>New chemical</div>
@@ -8885,9 +7981,9 @@ export default function App() {
               <div style={acctCardT}>
                 <div style={{ ...sectionTitleT, marginBottom:6 }}>Field re-entry posting</div>
                 <div style={{ ...noteT, marginBottom:12 }}>
-                  A QR code for the field gate. Anyone who scans it sees which fields are still
-                  restricted and when each becomes safe — recalculated live, no login. The link
-                  reaches that posting and nothing else in BoomLog.
+                  One QR code for the field gate. Anyone who scans it sees every recent
+                  application, line by line, red until it is safe to enter — recalculated live,
+                  no login. The link reaches that posting and nothing else in BoomLog.
                 </div>
 
                 {/* Emergency and regulator contacts — required on the display next to
@@ -8972,53 +8068,107 @@ export default function App() {
                   </div>
                 </div>
 
-                <div style={{ display:"flex", gap:6, alignItems:"flex-end", flexWrap:"wrap", marginBottom:4 }}>
-                  <div style={{ flex:"1 1 130px", minWidth:0 }}>
-                    <label style={{ ...labelT, marginBottom:5 }}>Show the last</label>
-                    <select value={reiWindowDays} onChange={e => setReiWindowDays(Number(e.target.value))}
+                {(() => {
+                  // One posting per farm. The newest active link is the farm's; older
+                  // active ones are listed under it so a poster still hanging from one
+                  // is not silently killed.
+                  const active = reiLinks.filter(l => !l.revoked_at);
+                  const link   = active[0];
+                  const extras = active.slice(1);
+                  const daysSelect = (value, onChange, disabled) => (
+                    <select value={value} onChange={e => onChange(Number(e.target.value))} disabled={disabled}
                       style={{ ...inp, fontSize: isMobile ? 16 : 13, padding:"8px 10px" }}>
-                      {[7, 14, 30, 60, 90].map(d => <option key={d} value={d}>{d} days</option>)}
+                      {[...new Set([7, 14, 30, 60, 90, value])].sort((x, y) => x - y)
+                        .map(d => <option key={d} value={d}>{d} days</option>)}
                     </select>
-                  </div>
-                  <button onClick={createReiLink} disabled={reiWorking || !currentOrg?.timezone}
-                    style={addBtnT(!reiWorking && !!currentOrg?.timezone)}>
-                    {reiWorking ? "…" : "Create posting link"}
-                  </button>
-                </div>
-
-                {reiLinks.filter(l => !l.revoked_at).map(l => {
-                  const url = reiPostingUrl(l.token);
-                  return (
-                    <div key={l.id} style={{ border:`1.5px solid ${theme.inputLine}`, borderRadius:11, padding:"12px 13px", marginTop:10 }}>
-                      <div style={{ display:"flex", gap:13, alignItems:"center", flexWrap:"wrap" }}>
-                        <div id={`rei-qr-${l.id}`} style={{ lineHeight:0, background:"#fff", padding:7, borderRadius:8, border:`1px solid ${theme.line}`, flexShrink:0 }}>
-                          <QRCodeSVG value={url} size={96} level="M" marginSize={2} />
-                        </div>
-                        <div style={{ flex:"1 1 180px", minWidth:0 }}>
-                          <div style={{ fontSize:11.5, fontWeight:800, color: theme.mut, textTransform:"uppercase", letterSpacing:0.5 }}>
-                            Last {l.window_days} days
-                          </div>
-                          <div style={{ fontSize:12, color: theme.ink2, wordBreak:"break-all", fontFamily:"ui-monospace, Consolas, monospace", marginTop:3 }}>
-                            {url}
-                          </div>
-                        </div>
-                      </div>
-                      <div style={{ display:"flex", gap:6, flexWrap:"wrap", marginTop:10 }}>
-                        <button onClick={() => {
-                          const svg = document.getElementById(`rei-qr-${l.id}`)?.innerHTML || "";
-                          printReiPoster(currentOrg?.name, url, svg);
-                        }} style={addBtnT(true)}>Print poster</button>
-                        <button onClick={() => {
-                          navigator.clipboard?.writeText(url)
-                            .then(() => showToast("Link copied.", "success"))
-                            .catch(() => showToast("Could not copy — select the link above."));
-                        }} style={softBtnT}>Copy link</button>
-                        <button onClick={() => window.open(url, "_blank")} style={softBtnT}>Preview</button>
-                        <button onClick={() => revokeReiLink(l.id)} style={{ ...softBtnT, color: theme.red }}>Revoke</button>
-                      </div>
-                    </div>
                   );
-                })}
+
+                  // Every farm gets its link from the database when it is created, so this
+                  // only shows if a farm's link was revoked by hand. It is the way back.
+                  if (!link) return (
+                    <>
+                    <div style={{ ...noteT, marginBottom:8 }}>
+                      This farm has no active posting link. Make one, then print the poster.
+                    </div>
+                    <div style={{ display:"flex", gap:6, alignItems:"flex-end", flexWrap:"wrap", marginBottom:4 }}>
+                      <div style={{ flex:"1 1 130px", minWidth:0 }}>
+                        <label style={{ ...labelT, marginBottom:5 }}>Show the last</label>
+                        {daysSelect(reiWindowDays, setReiWindowDays, false)}
+                      </div>
+                      <button onClick={createReiLink} disabled={reiWorking || !currentOrg?.timezone}
+                        style={addBtnT(!reiWorking && !!currentOrg?.timezone)}>
+                        {reiWorking ? "…" : "Create posting"}
+                      </button>
+                    </div>
+                    </>
+                  );
+
+                  const url = reiPostingUrl(link.token);
+                  return (
+                    <>
+                      <div style={{ border:`1.5px solid ${theme.inputLine}`, borderRadius:11, padding:"12px 13px" }}>
+                        <div style={{ display:"flex", gap:13, alignItems:"center", flexWrap:"wrap" }}>
+                          <div id={`rei-qr-${link.id}`} style={{ lineHeight:0, background:"#fff", padding:7, borderRadius:8, border:`1px solid ${theme.line}`, flexShrink:0 }}>
+                            <QRCodeSVG value={url} size={96} level="M" marginSize={2} />
+                          </div>
+                          <div style={{ flex:"1 1 180px", minWidth:0 }}>
+                            <div style={{ fontSize:11.5, fontWeight:800, color: theme.mut, textTransform:"uppercase", letterSpacing:0.5 }}>
+                              Your farm's posting
+                            </div>
+                            <div style={{ fontSize:12, color: theme.ink2, wordBreak:"break-all", fontFamily:"ui-monospace, Consolas, monospace", marginTop:3 }}>
+                              {url}
+                            </div>
+                            <div style={{ ...noteT, marginTop:5 }}>
+                              This code never changes. The page it opens updates itself every time it is scanned.
+                            </div>
+                          </div>
+                        </div>
+                        <div style={{ marginTop:10, maxWidth:200 }}>
+                          <label style={{ ...labelT, marginBottom:5 }}>Show the last</label>
+                          {daysSelect(link.window_days, d => setReiLinkDays(link.id, d), reiWorking)}
+                        </div>
+                        <div style={{ display:"flex", gap:6, flexWrap:"wrap", marginTop:10 }}>
+                          <button onClick={() => {
+                            const svg = document.getElementById(`rei-qr-${link.id}`)?.innerHTML || "";
+                            printReiPoster(currentOrg?.name, url, svg);
+                          }} style={addBtnT(true)}>Print poster</button>
+                          <button onClick={() => {
+                            navigator.clipboard?.writeText(url)
+                              .then(() => showToast("Link copied.", "success"))
+                              .catch(() => showToast("Could not copy — select the link above."));
+                          }} style={softBtnT}>Copy link</button>
+                          <button onClick={() => window.open(url, "_blank")} style={softBtnT}>Open posting</button>
+                          <button onClick={() => replaceReiLink(link)} disabled={reiWorking}
+                            style={{ ...softBtnT, color: theme.red }}>{reiWorking ? "…" : "Replace link"}</button>
+                        </div>
+                        <div style={{ ...noteT, color: theme.mut, marginTop:8 }}>
+                          Replace only if the link got out somewhere it shouldn't. Every printed poster stops working.
+                        </div>
+                      </div>
+
+                      {extras.length > 0 && (
+                        <div style={{ background: theme.tintAmber, border:`1.5px solid ${theme.amber}`, borderRadius:10, padding:"10px 12px", marginTop:10 }}>
+                          <div style={{ fontSize:12.5, fontWeight:800, color: theme.amber, marginBottom:4 }}>
+                            {extras.length} older posting link{extras.length > 1 ? "s" : ""} still active
+                          </div>
+                          <div style={{ ...noteT, marginBottom:8 }}>
+                            Each shows the same page as the one above. Revoke any that isn't on a printed
+                            poster. If one is, take that poster down first, or the QR on it stops working.
+                          </div>
+                          {extras.map(l => (
+                            <div key={l.id} style={{ display:"flex", alignItems:"center", gap:8, marginTop:6 }}>
+                              <div style={{ flex:1, minWidth:0, fontSize:12, color: theme.ink2, wordBreak:"break-all", fontFamily:"ui-monospace, Consolas, monospace" }}>
+                                {reiPostingUrl(l.token)}
+                                <span style={{ fontFamily:"inherit", color: theme.mut }}> · made {new Date(l.created_at).toLocaleDateString()}</span>
+                              </div>
+                              <button onClick={() => revokeReiLink(l.id)} style={{ ...softBtnT, color: theme.red, flexShrink:0 }}>Revoke</button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </>
+                  );
+                })()}
 
                 {reiLinks.some(l => l.revoked_at) && (
                   <div style={{ ...noteT, color: theme.mut, marginTop:10 }}>

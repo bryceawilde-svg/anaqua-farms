@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
+import { boundaryGroups, outlineTooltip } from "./utils/sharedBoundary";
 
 // Same look as the cab's queue map: library fields in magenta, the picked one in yellow.
 const FIELD_STYLE = { color: "#e000e0", weight: 2,   fillColor: "#e67be6", fillOpacity: 0.30, opacity: 1 };
@@ -55,6 +56,8 @@ export default function FieldHistoryMap({ fields, tickets, theme, isMobile, onOp
   const rowRefs = useRef({});
 
   const mapped = useMemo(() => fields.filter(f => f.boundary_geojson), [fields]);
+  // One outline per boundary; fields that share one are picked from the sheet.
+  const groups = useMemo(() => boundaryGroups(mapped), [mapped]);
   const withHistory = useMemo(() => {
     const ids = new Set();
     for (const t of tickets) for (const f of (t.selectedFields || [])) ids.add(f.id);
@@ -62,6 +65,7 @@ export default function FieldHistoryMap({ fields, tickets, theme, isMobile, onOp
   }, [tickets]);
 
   const picked = fields.find(f => f.id === pickedId) || null;
+  const sharing = picked ? (groups.find(g => g.fields.some(f => f.id === picked.id))?.fields || []) : [];
   const apps = useMemo(() => picked ? applicationsFor(picked, tickets) : [], [picked, tickets]);
   const seasons = useMemo(() => [...new Set(apps.map(a => String(a.date).slice(0, 4)).filter(Boolean))], [apps]);
   const shown = season === "All" ? apps : apps.filter(a => String(a.date).startsWith(season));
@@ -100,18 +104,20 @@ export default function FieldHistoryMap({ fields, tickets, theme, isMobile, onOp
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
-    Object.values(layersRef.current).forEach(l => l.remove());
+    new Set(Object.values(layersRef.current)).forEach(l => l.remove());
     layersRef.current = {};
     const bounds = [];
-    for (const field of mapped) {
-      let gj; try { gj = JSON.parse(field.boundary_geojson); } catch { continue; }
-      const layer = L.geoJSON(gj, { style: withHistory.has(field.id) ? HAS_STYLE : FIELD_STYLE });
+    for (const { key, fields: group } of groups) {
+      let gj; try { gj = JSON.parse(key); } catch { continue; }
+      const dash = group.length > 1 ? { dashArray: "7 5" } : {};
+      const layer = L.geoJSON(gj, { style: { ...(group.some(f => withHistory.has(f.id)) ? HAS_STYLE : FIELD_STYLE), ...dash } });
       // No standing labels: with a whole farm on screen they pile into an unreadable mat.
       // Desktop gets the name on hover; on a phone the sheet names the field you tap.
-      if (!isMobile) layer.bindTooltip(field.name, { sticky: true, className: "bl-field-label", opacity: 1 });
-      layer.on("click", () => pick(field.id));
+      if (!isMobile) layer.bindTooltip(outlineTooltip(group, { acres: false }), { sticky: true, className: "bl-field-label", opacity: 1 });
+      // A shared outline opens its first field; the sheet switches between them.
+      layer.on("click", () => pick(group[0].id));
       layer.addTo(map);
-      layersRef.current[field.id] = layer;
+      group.forEach(f => { layersRef.current[f.id] = layer; });
       try { bounds.push(layer.getBounds()); } catch { /* no-op */ }
     }
     if (bounds.length) {
@@ -121,10 +127,12 @@ export default function FieldHistoryMap({ fields, tickets, theme, isMobile, onOp
   }, [fieldKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
-    Object.entries(layersRef.current).forEach(([id, layer]) => {
-      const fid = mapped.find(f => String(f.id) === id)?.id;
-      layer.setStyle(fid === pickedId ? PICK_STYLE : withHistory.has(fid) ? HAS_STYLE : FIELD_STYLE);
-    });
+    for (const { fields: group } of groups) {
+      const layer = layersRef.current[group[0].id];
+      if (!layer) continue;
+      const dash = { dashArray: group.length > 1 ? "7 5" : null };
+      layer.setStyle({ ...(group.some(f => f.id === pickedId) ? PICK_STYLE : group.some(f => withHistory.has(f.id)) ? HAS_STYLE : FIELD_STYLE), ...dash });
+    }
     // Tapping a field leaves the map exactly where it is: highlight only, no zoom.
   }, [pickedId]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -174,6 +182,14 @@ export default function FieldHistoryMap({ fields, tickets, theme, isMobile, onOp
           <div style={{ fontSize: 13.5, color: theme.mut, marginTop: 2 }}>
             {(parseFloat(picked.acres) || 0).toFixed(1)} ac{picked.crop ? ` · ${picked.crop}` : ""} · {apps.length} application{apps.length !== 1 ? "s" : ""}
           </div>
+          {sharing.length > 1 && (
+            <div style={{ marginTop: 8 }}>
+              <div style={{ fontSize: 11.5, fontWeight: 700, color: theme.mut, marginBottom: 5 }}>Shared boundary · {sharing.length} fields</div>
+              <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                {sharing.map(f => chip(`${f.name}${f.crop ? ` · ${f.crop}` : ""}`, f.id === picked.id, () => pick(f.id)))}
+              </div>
+            </div>
+          )}
         </div>
         <button onClick={() => setPickedId(null)} aria-label="Close" style={{
           flexShrink: 0, width: 38, height: 38, borderRadius: "50%", border: `1px solid ${theme.line}`,

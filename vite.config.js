@@ -31,6 +31,9 @@ export default defineConfig({
       workbox: {
         // Precache all built JS/CSS/HTML — loads from device cache after first visit
         globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
+        // iOS launch screens: one per device size, fetched by iOS itself — don't make
+        // every phone download all of them.
+        globIgnores: ['splash/**'],
 
         // Only cache tiles — API calls (Supabase, weather, ZIP) bypass the SW
         // entirely so they go direct to the network at full speed.
