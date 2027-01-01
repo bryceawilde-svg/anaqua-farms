@@ -27,8 +27,8 @@ the libraries if you'd rather.
 
 | Library | How it gets filled |
 |---|---|
-| Fields | Shapefile `.zip` (FarmMobile, Climate, Granular, FSA), a CSV with any column names, or by hand with a map picker |
-| Chemicals | By hand off each label, or a CSV — download the template from the Chemicals screen |
+| Fields | One importer for any export: shapefiles (zipped, nested, many per zip, any projection), ISOXML `TASKDATA.XML`, KML/KMZ, GeoJSON, Excel or CSV — from John Deere Operations Center, Climate FieldView, Case IH, Ag Leader, FarmMobile or the FSA. Farm, crop, acres and the system's field ID come across, and a review shows every add and change before anything is saved. Or by hand with a map picker |
+| Chemicals | By hand off each label, or any CSV / Excel product list (columns found by their headings) — a preview shows what's added and changed first |
 | Equipment | By hand: name plus acres covered per hour |
 | People | Licensed applicators with license numbers, and non-licensed operators |
 

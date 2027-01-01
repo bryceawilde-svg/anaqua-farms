@@ -80,3 +80,30 @@ export const METRIC_UNIT_MAP = {
 export const METRIC_UNITS = ["mL", "L", "g", "kg"];
 export const IMPERIAL_UNITS = ["oz", "dry oz", "lb", "gal", "pt", "qt"];
 export const ALL_UNITS = [...IMPERIAL_UNITS, ...METRIC_UNITS];
+
+// ── Typed weather ↔ stored weather ───────────────────────────────────────────
+// Wind is stored in mph and temperature in °F. A metric farm types km/h and °C,
+// so convert on the way in and on the way back into an edit box. Blank → null.
+const round1 = (n) => Math.round(n * 10) / 10;
+const num = (v) => (v === "" || v == null || isNaN(parseFloat(v)) ? null : parseFloat(v));
+
+export function windToStored(typed, metric) {
+  const n = num(typed);
+  if (n == null) return null;
+  return metric ? round1(n / MPH_TO_KMH) : n;
+}
+export function windToDisplay(mph, metric) {
+  const n = num(mph);
+  if (n == null) return "";
+  return metric ? round1(n * MPH_TO_KMH) : n;
+}
+export function tempToStored(typed, metric) {
+  const n = num(typed);
+  if (n == null) return null;
+  return metric ? round1((n * 9) / 5 + 32) : n;
+}
+export function tempToDisplay(f, metric) {
+  const n = num(f);
+  if (n == null) return "";
+  return metric ? round1(F_TO_C(n)) : n;
+}
