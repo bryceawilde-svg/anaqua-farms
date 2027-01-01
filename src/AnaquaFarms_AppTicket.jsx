@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect, useLayoutEffect, useCallback } from "react";
 import { supabase, SUPABASE_URL } from "./supabaseClient";
-import { fmtAcres, fmtAcresShort, fmtTankVol, fmtGpa, areaLabel, tankLabel, sprayRateLabel, windSpeedLabel, tempLabel, AC_TO_HA, GAL_TO_L, LB_TO_KG, windToStored, windToDisplay, tempToStored, tempToDisplay } from "./utils/units";
+import { fmtAcres, fmtAcresShort, fmtTankVol, fmtGpa, areaLabel, tankLabel, sprayRateLabel, windSpeedLabel, tempLabel, AC_TO_HA, GAL_TO_L, LB_TO_KG, windToStored, windToDisplay, tempToStored, tempToDisplay, exportArea, exportWeather } from "./utils/units";
 import { csvCell } from "./utils/csv";
 import FieldMapPicker from "./FieldMapPicker";
 import FieldFilter from "./FieldFilter";
@@ -879,24 +879,25 @@ function downloadCSV(allTickets, orgName, isMetric, chemicals) {
   const rows = tickets.flatMap(t => {
     const schedule = t.fieldSchedule || buildFieldSchedule(t.selectedFields, t.timeStart, t.acresPerHour || 75);
     const chems    = t.chemicals.length ? t.chemicals : [{ name:"", activeIngredient:"", epa:"", rei:"", ratePerAcre:"", unit:"", totalPerTank:"" }];
-    return schedule.flatMap(fs =>
-      chems.map(c => [
+    return schedule.flatMap(fs => {
+      const wx = exportWeather(fs, t, isMetric);
+      return chems.map(c => [
         fs.actualDateEnd || fs.actualDateStart || t.date,
         fs.actualTimeStart || fs.timeStart || "",
         fs.actualTimeEnd   || fs.timeEnd   || "",
-        fs.name, fs.acres,
+        fs.name, exportArea(fs.acres, isMetric),
         t.crop, t.targetPest||"",
-        (fs.fieldWeather?.windSpeed ?? t.windSpeed) || "",
-        (fs.fieldWeather?.windDir   ?? t.windDir)   || "",
-        (fs.fieldWeather?.airTemp   ?? t.airTemp)   || "",
-        t.tankSize, t.pressure, t.galPerAcre, isTargetZone(t) ? parseFloat(t.targetZonePct) : "", t.acreLoads, t.fullLoads, t.partialAcres||"0",
+        wx.wind,
+        wx.dir,
+        wx.temp,
+        t.tankSize, t.pressure, t.galPerAcre, isTargetZone(t) ? parseFloat(t.targetZonePct) : "", t.acreLoads, t.fullLoads, exportArea(t.partialAcres || 0, isMetric),
         t.equipmentType||"", t.licensedApplicant||"", t.nonLicensedApplicant||"",
         c.name||"", c.activeIngredient||"", c.epa||"", c.rei||"",
         c.ratePerAcre||"", c.unit||"",
         (() => { const r = parseFloat(c.ratePerAcre), a = parseFloat(fs.acres); return (!isNaN(r) && r > 0 && !isNaN(a) && a > 0) ? `${(r * a).toFixed(2)} ${c.unit||""}`.trim() : ""; })(),
         t.notes||""
-      ].map(csvCell).join(","))
-    );
+      ].map(csvCell).join(","));
+    });
   });
 
   const blob = new Blob([[header, ...rows].join("\n")], { type: "text/csv" });
@@ -964,6 +965,7 @@ function downloadTDAReport(allTickets, orgName, chemicals) {
           ? `${(rateNum * acresNum).toFixed(2)} ${c.unit || ""}`.trim()
           : "—";
         const pest = Array.isArray(t.targetPest) ? t.targetPest.join(", ") : (t.targetPest || "—");
+        const wx   = exportWeather(fs, t, false); // the printed report is in mph and °F
         return `
       <tr>
         <td>${fs.actualDateEnd || fs.actualDateStart || ""}</td>
@@ -977,8 +979,8 @@ function downloadTDAReport(allTickets, orgName, chemicals) {
         <td>${c.epa||"—"}</td>
         <td>${c.ratePerAcre||"—"} ${c.unit||""}/ac</td>
         <td><strong>${totalAmt}</strong></td>
-        <td class="nowrap">${(fs.fieldWeather?.windSpeed ?? t.windSpeed) || "—"} mph ${(fs.fieldWeather?.windDir ?? t.windDir) || ""}</td>
-        <td>${(fs.fieldWeather?.airTemp ?? t.airTemp) || "—"}°F</td>
+        <td class="nowrap">${wx.wind === "" ? "—" : wx.wind} mph ${wx.dir}</td>
+        <td>${wx.temp === "" ? "—" : wx.temp}°F</td>
         <td>${t.equipmentType||"—"}</td>
         <td>${t.licensedApplicant||"—"}<br/><span class="sub">${t.licensedApplicantLicense||""}</span></td>
         <td>${t.nonLicensedApplicant||"—"}</td>
@@ -1807,9 +1809,9 @@ function normalizeTicket(tk) {
     targetZone:               tk.target_zone                ?? tk.targetZone                ?? false,
     targetZonePct:            tk.target_zone_pct != null ? String(tk.target_zone_pct) : (tk.targetZonePct || ""),
     tankSize:                 tk.tank_size                  || tk.tankSize                  || "",
-    windSpeed:                tk.wind_speed                 || tk.windSpeed                 || "",
+    windSpeed:                tk.wind_speed                 ?? tk.windSpeed                 ?? "",
     windDir:                  tk.wind_dir                   || tk.windDir                   || "",
-    airTemp:                  tk.air_temp                   || tk.airTemp                   || "",
+    airTemp:                  tk.air_temp                   ?? tk.airTemp                   ?? "",
     primeBoom:                tk.prime_boom                 ?? tk.primeBoom                 ?? false,
     flushCleanout:            tk.flush_cleanout             ?? tk.flushCleanout             ?? false,
     equipmentType:            tk.equipment_type             || tk.equipmentType             || "",

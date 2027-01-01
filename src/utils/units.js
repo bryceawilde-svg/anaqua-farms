@@ -107,3 +107,18 @@ export function tempToDisplay(f, metric) {
   if (n == null) return "";
   return metric ? round1(F_TO_C(n)) : n;
 }
+
+// Application-record CSV values. Stored acres, mph and °F, shown in the farm's
+// units so they match the column headers. A recorded 0 stays 0; blank stays blank.
+export function exportArea(acres, metric) {
+  const n = num(acres);
+  if (n == null) return "";
+  return metric ? Math.round(n * AC_TO_HA * 100) / 100 : n;
+}
+export function exportWeather(fs, t, metric) {
+  return {
+    wind: windToDisplay(fs?.fieldWeather?.windSpeed ?? t?.windSpeed, metric),
+    dir:  (fs?.fieldWeather?.windDir ?? t?.windDir) || "",
+    temp: tempToDisplay(fs?.fieldWeather?.airTemp ?? t?.airTemp, metric),
+  };
+}
