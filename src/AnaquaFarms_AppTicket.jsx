@@ -1,8 +1,9 @@
 import React, { useState, useRef, useEffect, useLayoutEffect, useCallback } from "react";
 import { supabase, SUPABASE_URL } from "./supabaseClient";
-import { fmtAcres, fmtAcresShort, fmtTankVol, fmtGpa, areaLabel, tankLabel, sprayRateLabel, windSpeedLabel, tempLabel, AC_TO_HA, GAL_TO_L, LB_TO_KG } from "./utils/units";
+import { fmtAcres, fmtAcresShort, fmtTankVol, fmtGpa, areaLabel, tankLabel, sprayRateLabel, windSpeedLabel, tempLabel, AC_TO_HA, GAL_TO_L, LB_TO_KG, windToStored, windToDisplay, tempToStored, tempToDisplay } from "./utils/units";
 import { csvCell } from "./utils/csv";
 import { fmtOzAsTankMeasure, fmtDryOzAsLbOz, fmtOzAsDecimalGal } from "./utils/tankMeasure";
+import { localDateYMD } from "./utils/dates";
 import FieldMapPicker from "./FieldMapPicker";
 import FieldFilter from "./FieldFilter";
 import { AttachmentPicker, AttachmentStrip } from "./Attachments";
@@ -12,7 +13,7 @@ import { DriftEditor, DriftBadge } from "./DriftRisks";
 import { AcresInput, AcresEditedTag } from "./FieldAcres";
 import { acresEditMark } from "./acresEdit.js";
 import { sharedBoundaryIndex } from "./utils/sharedBoundary";
-import { EMPTY_FIELD_FILTERS, makeFieldFilter, countFieldFilters, lastSprayedByField, sprayedDaysAgo, lastProductByField, daysAgo } from "./fieldFilters";
+import { EMPTY_FIELD_FILTERS, makeFieldFilter, countFieldFilters, lastSprayedByField, sprayedDaysAgo, lastProductByField, daysAgo, sprayRecordDate } from "./fieldFilters";
 import FieldImport from "./FieldImport";
 import CropYears from "./CropYears";
 import { cropYearIndex, loadFieldCrops } from "./cropYearData.js";
@@ -140,6 +141,10 @@ const FORM_LABELS  = {
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
 const OZ_PER_GAL = 128;
+
+// The organization columns the app keeps in currentOrg. A new farm is re-read with
+// the same list, so its trial (trial_ends_at) shows straight away.
+const ORG_COLUMNS = "id, name, plan, trial_ends_at, features, unit_system, farm_zip, farm_lat, farm_lng, crops, timezone, posting_contacts";
 
 // Round a raw oz value UP to the nearest ¼ gallon (32 oz), return result in oz.
 // Uses a 0.01 oz epsilon snap: if the value is already within 0.01 oz of a
@@ -815,18 +820,29 @@ function printTicket(form, chemicals, totalAcres, fieldSchedule, orgName, isMetr
 // Ticket snapshots don't carry the formulation, so classify by name against the library.
 const hasEpaNumber = (epa) => !/^(|n\/?a|none|-+|—)$/i.test((epa ?? "").trim());
 
-function reportableTickets(tickets, chemicals) {
+// Each ticket keeps only the fields actually sprayed (sprayRecordDate: a cab field once
+// it has a stop time; a ticket that never went to the cab, or is completed, on its date),
+// each with its application date, optionally within from–to. Queued tickets and the
+// unfinished fields of a partly done one are not applications, so they're left out.
+function reportableTickets(tickets, chemicals, { from = "", to = "" } = {}) {
   const adjuvants = new Set(chemicals.filter(c => c.formType === "A").map(c => c.name?.trim().toLowerCase()));
   return tickets.flatMap(t => {
     const listed = t.chemicals.filter(c => hasEpaNumber(c.epa) && !adjuvants.has(c.name?.trim().toLowerCase()));
     if (t.chemicals.length && !listed.length) return []; // nothing reportable was applied
-    return [{ ...t, chemicals: listed }];
+    const schedule = t.fieldSchedule || buildFieldSchedule(t.selectedFields, t.timeStart, t.acresPerHour || 75);
+    const records = schedule.flatMap(fs => {
+      const appDate = sprayRecordDate(t, fs);
+      if (!appDate || (from && appDate < from) || (to && appDate > to)) return [];
+      return [{ ...fs, appDate }];
+    });
+    if (!records.length) return [];
+    return [{ ...t, chemicals: listed, records }];
   });
 }
 
 function downloadCSV(allTickets, orgName, isMetric, chemicals) {
   const tickets = reportableTickets(allTickets, chemicals);
-  if (!tickets.length) return;
+  if (!tickets.length) return alert("No sprayed fields to export yet.");
   const areaH  = isMetric ? "ha"    : "ac";
   const windH  = isMetric ? "km/h"  : "mph";
   const tempH  = isMetric ? "C"     : "F";
@@ -841,11 +857,10 @@ function downloadCSV(allTickets, orgName, isMetric, chemicals) {
   ].map(csvCell).join(",");
 
   const rows = tickets.flatMap(t => {
-    const schedule = t.fieldSchedule || buildFieldSchedule(t.selectedFields, t.timeStart, t.acresPerHour || 75);
     const chems    = t.chemicals.length ? t.chemicals : [{ name:"", activeIngredient:"", epa:"", rei:"", ratePerAcre:"", unit:"", totalPerTank:"" }];
-    return schedule.flatMap(fs =>
+    return t.records.flatMap(fs =>
       chems.map(c => [
-        fs.actualDateEnd || fs.actualDateStart || t.date,
+        fs.appDate,
         fs.actualTimeStart || fs.timeStart || "",
         fs.actualTimeEnd   || fs.timeEnd   || "",
         fs.name, fs.acres,
@@ -895,7 +910,7 @@ function downloadChemLibraryCSV(chemicals, orgName) {
   const url  = URL.createObjectURL(blob);
   const a    = document.createElement("a");
   a.href = url;
-  a.download = `${(orgName || "Farm").replace(/\s+/g,"_")}_Chemical_Library_${new Date().toISOString().slice(0,10)}.csv`;
+  a.download = `${(orgName || "Farm").replace(/\s+/g,"_")}_Chemical_Library_${localDateYMD()}.csv`;
   a.click();
   URL.revokeObjectURL(url);
 }
@@ -914,13 +929,13 @@ function downloadChemTemplateCSV() {
   URL.revokeObjectURL(url);
 }
 
-function downloadTDAReport(allTickets, orgName, chemicals) {
-  const tickets = reportableTickets(allTickets, chemicals);
-  if (!tickets.length) return;
+// Returns false when nothing was sprayed (in the range), so the caller can say so.
+function downloadTDAReport(allTickets, orgName, chemicals, range) {
+  const tickets = reportableTickets(allTickets, chemicals, range);
+  if (!tickets.length) return false;
   const rows = tickets.flatMap(t => {
-    const schedule = t.fieldSchedule || buildFieldSchedule(t.selectedFields, t.timeStart, t.acresPerHour || 75);
     const chems    = t.chemicals.length ? t.chemicals : [{ name:"—", epa:"—", rei:"—", ratePerAcre:"—", unit:"—", totalPerTank:"—" }];
-    return schedule.flatMap(fs =>
+    return t.records.flatMap(fs =>
       chems.map(c => {
         const rateNum  = parseFloat(c.ratePerAcre);
         const acresNum = parseFloat(fs.acres);
@@ -930,7 +945,7 @@ function downloadTDAReport(allTickets, orgName, chemicals) {
         const pest = Array.isArray(t.targetPest) ? t.targetPest.join(", ") : (t.targetPest || "—");
         return `
       <tr>
-        <td>${fs.actualDateEnd || fs.actualDateStart || ""}</td>
+        <td>${fs.appDate}</td>
         <td class="nowrap">${fmtTime(fs.actualTimeStart || fs.timeStart)}<br/><span class="sub">to ${fmtTime(fs.actualTimeEnd || fs.timeEnd)}</span></td>
         <td><strong>${fs.name}</strong></td>
         <td>${parseFloat(fs.acres).toFixed(2)} ac</td>
@@ -1029,7 +1044,7 @@ function downloadTDAReport(allTickets, orgName, chemicals) {
   const url  = URL.createObjectURL(blob);
   const a    = document.createElement("a");
   a.href = url;
-  a.download = `${(orgName || "Farm").replace(/\s+/g,"_")}_TDA_Report_${new Date().toISOString().slice(0,10)}.html`;
+  a.download = `${(orgName || "Farm").replace(/\s+/g,"_")}_TDA_Report_${localDateYMD()}.html`;
   a.click();
   URL.revokeObjectURL(url);
 }
@@ -2042,7 +2057,7 @@ export default function App() {
     const equip = lastEquip || (equipment.length === 1 ? equipment[0] : null);
     const lic   = lastLic   || (licensed.length === 1  ? licensed[0]  : null);
     return {
-    date: new Date().toISOString().slice(0,10),
+    date: localDateYMD(),
     // No planned start or weather: the record takes each field's real times and
     // weather from the cab, and a default here would stand in for them on reports.
     timeStart: "",
@@ -2166,7 +2181,7 @@ export default function App() {
   // setHeaderH bails out when the height hasn't changed.
   useLayoutEffect(() => {
     if (headerElRef.current) setHeaderH(headerElRef.current.offsetHeight);
-  }); // eslint-disable-line react-hooks/exhaustive-deps -- every render; settles in one pass
+  }); // no dependency array: runs every render; settles in one pass
   // The cab fills this slot with the open ticket's header instead of "Cab".
   const [cabHeaderEl,  setCabHeaderEl]  = useState(null);
   const [cabDetailOpen, setCabDetailOpen] = useState(false);
@@ -2256,7 +2271,7 @@ export default function App() {
     if (!session) return;
     // Fast path: check for active membership without claiming first (saves one RPC round-trip for existing users)
     supabase.from("org_memberships")
-      .select("org_id, role, organizations(id, name, plan, trial_ends_at, features, unit_system, farm_zip, farm_lat, farm_lng, crops, timezone, posting_contacts)")
+      .select(`org_id, role, organizations(${ORG_COLUMNS})`)
       .eq("user_id", session.user.id)
       .eq("status", "active")
       .limit(1)
@@ -2269,7 +2284,7 @@ export default function App() {
           // No active org — claim pending invites (new user or invite recipient) then re-check
           await supabase.rpc("claim_pending_invites");
           const { data: claimed } = await supabase.from("org_memberships")
-            .select("org_id, role, organizations(id, name, plan, trial_ends_at, features, unit_system, farm_zip, farm_lat, farm_lng, crops, timezone, posting_contacts)")
+            .select(`org_id, role, organizations(${ORG_COLUMNS})`)
             .eq("user_id", session.user.id)
             .eq("status", "active")
             .limit(1)
@@ -2432,6 +2447,20 @@ export default function App() {
     const { error } = await supabase.auth.signInWithPassword({ email: authEmail, password: authPassword });
     if (error) setAuthError(error.message);
     setAuthWorking(false);
+  }
+
+  // Make the farm, then read it back: the database sets its plan and 30-day trial,
+  // and without trial_ends_at the new farm would look Pro-locked until a reload.
+  async function createOrganization() {
+    setOrgWorking(true);
+    const name = newOrgName.trim();
+    const { data: orgId, error } = await supabase.rpc("create_organization", { org_name: name });
+    if (error) { alert(error.message); setOrgWorking(false); return; }
+    const { data: org } = await supabase.from("organizations").select(ORG_COLUMNS).eq("id", orgId).maybeSingle();
+    setCurrentOrg(org || { id: orgId, name, plan: "basic" });
+    setUserRole("owner");
+    setShowOrgCreate(false);
+    setOrgWorking(false);
   }
 
   async function handleSignUp() {
@@ -3105,6 +3134,18 @@ export default function App() {
       .update({ field_schedule: updatedSchedule })
       .eq("id", ticket.id);
     if (error) console.error("Failed to save actual time:", error);
+  };
+
+  // Several weather values for one field in a single update, so saving one can't
+  // overwrite another from a stale copy of the schedule.
+  const saveFieldWeather = async (ticket, fieldIdx, patch) => {
+    const updatedSchedule = (ticket.fieldSchedule || []).map((fs, i) =>
+      i === fieldIdx ? { ...fs, fieldWeather: { ...(fs.fieldWeather || {}), ...patch } } : fs);
+    setTickets(prev => prev.map(t => t.id === ticket.id ? { ...t, fieldSchedule: updatedSchedule } : t));
+    const { error } = await supabase.from("tickets")
+      .update({ field_schedule: updatedSchedule })
+      .eq("id", ticket.id);
+    if (error) console.error("Failed to save field weather:", error);
   };
 
   const saveFieldSchedule = async (ticketId, updatedSchedule) => {
@@ -3836,26 +3877,14 @@ export default function App() {
             value={newOrgName}
             onChange={e => setNewOrgName(e.target.value)}
             onKeyDown={e => e.key === "Enter" && !orgWorking && newOrgName.trim() && (async () => {
-              setOrgWorking(true);
-              const { data: orgId, error } = await supabase.rpc("create_organization", { org_name: newOrgName.trim() });
-              if (error) { alert(error.message); setOrgWorking(false); return; }
-              setCurrentOrg({ id: orgId, name: newOrgName.trim(), plan: "basic" });
-              setUserRole("owner");
-              setShowOrgCreate(false);
-              setOrgWorking(false);
+              await createOrganization();
             })()}
             style={entryInput}
           />
           <button
             onClick={async () => {
               if (!newOrgName.trim() || orgWorking) return;
-              setOrgWorking(true);
-              const { data: orgId, error } = await supabase.rpc("create_organization", { org_name: newOrgName.trim() });
-              if (error) { alert(error.message); setOrgWorking(false); return; }
-              setCurrentOrg({ id: orgId, name: newOrgName.trim(), plan: "basic" });
-              setUserRole("owner");
-              setShowOrgCreate(false);
-              setOrgWorking(false);
+              await createOrganization();
             }}
             disabled={orgWorking || !newOrgName.trim()}
             style={entryBtn(orgWorking || !newOrgName.trim())}>
@@ -5696,26 +5725,34 @@ export default function App() {
                               onKeyDown={e => { if (e.key==="Enter") { saveActualTime(t, i, "actualDateEnd", e.target.value); setEditingActualTime(null); } else if (e.key==="Escape") setEditingActualTime(null); }}
                             />
                           );
+                          // Speed and direction are one editor: it saves both, once, when focus
+                          // leaves the pair (or on Enter). Escape closes it without saving.
+                          const commitWind = (wrap) => {
+                            const speed = wrap.querySelector("input")?.value;
+                            const dir = wrap.querySelector("select")?.value;
+                            saveFieldWeather(t, i, { windSpeed: windToStored(speed, isMetric), windDir: dir || null });
+                            setEditingActualTime(null);
+                          };
                           const windEditor = (
-                            <div style={{ display:"flex", gap:3, justifyContent: isMobile ? "flex-start" : "flex-end" }}>
-                              <input type="number" autoFocus defaultValue={w.windSpeed??""} min="0"
+                            <div style={{ display:"flex", gap:3, justifyContent: isMobile ? "flex-start" : "flex-end" }}
+                              onBlur={e => { if (e.currentTarget.dataset.cancel || e.currentTarget.contains(e.relatedTarget)) return; commitWind(e.currentTarget); }}
+                              onKeyDown={e => { if (e.key==="Enter") { e.preventDefault(); commitWind(e.currentTarget); } else if (e.key==="Escape") { e.currentTarget.dataset.cancel = "1"; setEditingActualTime(null); } }}>
+                              <input type="number" autoFocus defaultValue={windToDisplay(w.windSpeed, isMetric)} min="0"
+                                aria-label={`Wind speed (${windSpeedLabel(isMetric)})`}
                                 style={isMobile ? { ...inp, padding:"4px 6px", fontSize:16, width:64 } : { ...inp, padding:"3px 6px", fontSize:13, width:56 }}
-                                onBlur={e => { saveActualTime(t, i, "fieldWeather.windSpeed", e.target.value !== "" ? parseFloat(e.target.value) : null); setEditingActualTime(null); }}
-                                onKeyDown={e => { if (e.key==="Enter") { saveActualTime(t, i, "fieldWeather.windSpeed", e.target.value !== "" ? parseFloat(e.target.value) : null); setEditingActualTime(null); } else if (e.key==="Escape") setEditingActualTime(null); }}
                               />
-                              <select defaultValue={w.windDir||""}
-                                style={isMobile ? { ...inp, padding:"4px 4px", fontSize:16, width:72 } : { ...inp, padding:"3px 4px", fontSize:13, width:62 }}
-                                onChange={e => saveActualTime(t, i, "fieldWeather.windDir", e.target.value || null)}>
+                              <select defaultValue={w.windDir||""} aria-label="Wind direction"
+                                style={isMobile ? { ...inp, padding:"4px 4px", fontSize:16, width:72 } : { ...inp, padding:"3px 4px", fontSize:13, width:62 }}>
                                 <option value="">—</option>
                                 {WIND_DIRS.map(d => <option key={d}>{d}</option>)}
                               </select>
                             </div>
                           );
                           const tempEditor = (
-                            <input type="number" autoFocus defaultValue={w.airTemp??""} min="0"
+                            <input type="number" autoFocus defaultValue={tempToDisplay(w.airTemp, isMetric)}
                               style={isMobile ? { ...inp, padding:"4px 6px", fontSize:16, width:72 } : { ...inp, padding:"3px 6px", fontSize:13, width:62 }}
-                              onBlur={e => { saveActualTime(t, i, "fieldWeather.airTemp", e.target.value !== "" ? parseFloat(e.target.value) : null); setEditingActualTime(null); }}
-                              onKeyDown={e => { if (e.key==="Enter") { saveActualTime(t, i, "fieldWeather.airTemp", e.target.value !== "" ? parseFloat(e.target.value) : null); setEditingActualTime(null); } else if (e.key==="Escape") setEditingActualTime(null); }}
+                              onBlur={e => { if (e.target.dataset.cancel) return; saveActualTime(t, i, "fieldWeather.airTemp", tempToStored(e.target.value, isMetric)); setEditingActualTime(null); }}
+                              onKeyDown={e => { if (e.key==="Enter") { saveActualTime(t, i, "fieldWeather.airTemp", tempToStored(e.target.value, isMetric)); setEditingActualTime(null); } else if (e.key==="Escape") { e.target.dataset.cancel = "1"; setEditingActualTime(null); } }}
                             />
                           );
 
@@ -7853,17 +7890,10 @@ export default function App() {
                   cursor: tickets.length && isPro ? "pointer" : "not-allowed",
                 }}>{isPro ? "CSV" : "🔒 CSV"}</button>
                 <button onClick={() => {
-                  // Free: every record. Pro: the chosen date range.
-                  const filtered = !isPro ? tickets : tickets.filter(t => {
-                    const fs = t.fieldSchedule || [];
-                    const appDate = fs.find(s => s.actualDateEnd)?.actualDateEnd
-                                 || fs.find(s => s.actualDateStart)?.actualDateStart;
-                    if (tdaFrom && appDate < tdaFrom) return false;
-                    if (tdaTo   && appDate > tdaTo)   return false;
-                    return true;
-                  });
-                  if (!filtered.length) return alert("No tickets in selected date range.");
-                  downloadTDAReport(filtered, currentOrg?.name, chemicals);
+                  // Free: every record. Pro: the chosen date range, by each field's own date.
+                  const range = isPro ? { from: tdaFrom, to: tdaTo } : {};
+                  if (downloadTDAReport(tickets, currentOrg?.name, chemicals, range) === false)
+                    alert(isPro && (tdaFrom || tdaTo) ? "No sprayed fields in the selected date range." : "No sprayed fields to report yet.");
                 }} disabled={!tickets.length} style={{
                   ...softBtnT, flex:1, padding:"13px 0", fontSize:14, background: tickets.length ? theme.header : theme.fill,
                   color: tickets.length ? "#fff" : theme.mut, cursor: tickets.length ? "pointer" : "default",
