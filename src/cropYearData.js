@@ -11,9 +11,11 @@ export const STATUS_LABEL = { planned: "Planned", planted: "Planted", harvested:
 const byYearSeq = (a, b) => a.crop_year - b.crop_year || a.seq - b.seq;
 
 // Everything the app needs to read from the rows, worked out once per change.
-export function cropYearIndex(rows) {
+// startYear is the year a new farm picked before it had any fields (rows belong to
+// fields, so there is nowhere else to keep it). Later years in the rows win.
+export function cropYearIndex(rows, startYear = null) {
   const byField = new Map();
-  let currentYear = null;
+  let currentYear = startYear || null;
   for (const r of rows || []) {
     if (!byField.has(r.field_id)) byField.set(r.field_id, []);
     byField.get(r.field_id).push(r);
