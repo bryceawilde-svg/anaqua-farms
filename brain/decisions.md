@@ -5,6 +5,14 @@ decided. Agents read this before asking anything; if it's answered here, don't a
 
 ---
 
+## 2027-01-02 — Approved-but-held PRs; weather copy
+- An exec-approved PR that was held only by a run limit (4 merges, one
+  safety-critical merge, or missing authority) is merged on a later run after
+  re-running all checks, even if its review marker is at the current head. #74
+  (mix sheet formatting) is approved and waits on this. (Exec)
+- Onboarding/Help weather text says what the app does (the cab records weather at
+  Start); no auto-filled weather on tickets (#79, option 1). (Exec)
+
 ## 2027-01-01 — Releases: live on merge
 - Keep deploying main to boomlog.app on every merge (Netlify); no weekly release
   branch. Each fix ships on its own so a bad merge is easy to spot and revert; tests
