@@ -6,6 +6,7 @@ import { AttachmentStrip } from "./Attachments";
 import { attachmentList } from "./utils/attachments";
 import { avoidWinds, goodWinds, hazardsAtRiskFor, hazardLine, windList } from "./utils/drift";
 import { localDateYMD } from "./utils/dates";
+import { fmtTankVol, fmtGpa } from "./utils/units";
 
 function fmtDate(d) {
   if (!d) return "";
@@ -74,7 +75,7 @@ const LIGHT_FALLBACK = {
   navOff:"#999", inputLine:"#c8dbb0",
 };
 
-export default function ApplicatorView({ tickets, fieldLibrary, onSaveFieldSchedule, onReorderFields, isOwner, onPrintTicket, onToggleQueue, farmLat, farmLng, onRefresh, isMobile, theme, topInset = 0, bottomInset = 0, headerSlot = null, onDetailChange, driftHazards = [] }) {
+export default function ApplicatorView({ tickets, fieldLibrary, onSaveFieldSchedule, onReorderFields, isOwner, onPrintTicket, onToggleQueue, farmLat, farmLng, onRefresh, isMobile, theme, topInset = 0, bottomInset = 0, headerSlot = null, onDetailChange, driftHazards = [], isMetric = false }) {
   const t_ = theme || LIGHT_FALLBACK;
   const [selectedTicket,    setSelectedTicket]    = useState(null);
   const [focusFieldId,      setFocusFieldId]      = useState(null);
@@ -384,9 +385,9 @@ export default function ApplicatorView({ tickets, fieldLibrary, onSaveFieldSched
     cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 18, fontWeight: 700, padding: 0 };
 
   const machineChips = [
-    (t.galPerAcre || t.gal_per_acre) && `${t.galPerAcre || t.gal_per_acre} gal/ac`,
+    (t.galPerAcre || t.gal_per_acre) && (isMetric ? fmtGpa(t.galPerAcre || t.gal_per_acre, true) : `${t.galPerAcre || t.gal_per_acre} gal/ac`),
     t.pressure && `${t.pressure} PSI`,
-    (t.tankSize || t.tank_size) && `${t.tankSize || t.tank_size} gal tank`,
+    (t.tankSize || t.tank_size) && (isMetric ? `${fmtTankVol(t.tankSize || t.tank_size, true)} tank` : `${t.tankSize || t.tank_size} gal tank`),
   ].filter(Boolean);
 
   // ── Sheet drag ──────────────────────────────────────────────────────────
