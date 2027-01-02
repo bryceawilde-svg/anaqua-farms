@@ -107,3 +107,30 @@ export function tempToDisplay(f, metric) {
   if (n == null) return "";
   return metric ? round1(F_TO_C(n)) : n;
 }
+
+// ── Typed tank size / spray rate ↔ stored gallons and gal/ac (#105) ──────────
+// Tank size is stored in gallons and spray rate in gal/ac. A metric farm types
+// L and L/ha, so convert on the way in and on the way back into an edit box.
+// Blank → "" so the form's required-field check still sees it as missing.
+const roundTo = (n, d) => Math.round(n * 10 ** d) / 10 ** d;
+
+export function volToStored(typed, metric) {
+  const n = num(typed);
+  if (n == null) return "";
+  return metric ? roundTo(n / GAL_TO_L, 4) : n;
+}
+export function volToDisplay(gal, metric) {
+  const n = num(gal);
+  if (n == null) return "";
+  return metric ? roundTo(n * GAL_TO_L, 2) : n;
+}
+export function gpaToStored(typed, metric) {
+  const n = num(typed);
+  if (n == null) return "";
+  return metric ? roundTo((n / GAL_TO_L) * AC_TO_HA, 4) : n;
+}
+export function gpaToDisplay(gpa, metric) {
+  const n = num(gpa);
+  if (n == null) return "";
+  return metric ? roundTo((n * GAL_TO_L) / AC_TO_HA, 2) : n;
+}

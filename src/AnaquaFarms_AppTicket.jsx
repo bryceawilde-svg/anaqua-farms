@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect, useLayoutEffect, useCallback } from "react";
 import { supabase, SUPABASE_URL } from "./supabaseClient";
-import { fmtAcres, fmtAcresShort, fmtTankVol, fmtGpa, areaLabel, tankLabel, sprayRateLabel, windSpeedLabel, tempLabel, AC_TO_HA, GAL_TO_L, LB_TO_KG, windToStored, windToDisplay, tempToStored, tempToDisplay } from "./utils/units";
+import { fmtAcres, fmtAcresShort, fmtTankVol, fmtGpa, areaLabel, tankLabel, sprayRateLabel, windSpeedLabel, tempLabel, AC_TO_HA, GAL_TO_L, LB_TO_KG, windToStored, windToDisplay, tempToStored, tempToDisplay, volToStored, volToDisplay, gpaToStored, gpaToDisplay } from "./utils/units";
 import { csvCell } from "./utils/csv";
 import { localDateYMD } from "./utils/dates";
 import FieldMapPicker from "./FieldMapPicker";
@@ -467,7 +467,7 @@ function printTicket(form, chemicals, totalAcres, fieldSchedule, orgName, isMetr
   const fillRow2 = (target) => `<tr style="background:#e6f5d0">
     <td style="text-align:center;padding:7px 4px"><div style="background:#2a5c0f;color:#fff;font-size:12px;font-weight:900;border-radius:50%;width:24px;height:24px;display:inline-flex;align-items:center;justify-content:center;">✓</div></td>
     <td colspan="3" style="padding:7px 10px;font-size:13px;font-weight:900;color:#2a5c0f">
-      Fill to ${target} gal
+      Fill to ${isMetric && target !== "—" ? galDisp(target) : `${target} gal`}
     </td>
   </tr>`;
   const buildRows = (chems, amtFn, jugFn) => {
@@ -558,7 +558,7 @@ function printTicket(form, chemicals, totalAcres, fieldSchedule, orgName, isMetr
       ` : `
       <tr style="${tintA}"><td style="${tdL}">Tank Size</td><td style="${tdV}">${galDisp(form.tankSize)}</td></tr>
       <tr><td style="${tdL}">${isMetric?"L / ha":"Gal / Acre"}</td><td style="${tdV}">${isMetric?gpaDisp(form.galPerAcre):(form.galPerAcre||"—")}</td></tr>
-      <tr style="${tintA}"><td style="${tdL}">${isMetric?"ha / Load":"Acres / Load"}</td><td style="${tdV}">${acreLoads}</td></tr>
+      <tr style="${tintA}"><td style="${tdL}">${isMetric?"ha / Load":"Acres / Load"}</td><td style="${tdV}">${isMetric && acreLoadsRaw ? (acreLoadsRaw*0.404686).toFixed(2) : acreLoads}</td></tr>
       <tr><td style="${tdL}"># of Loads</td><td style="${tdV}">${fullLoads} full${hasPartial?` <span style="color:#c05000;">+ partial</span>`:""}</td></tr>
       <tr style="${tintA}"><td style="${tdLZ}">Pressure</td><td style="${tdVZ}">${form.pressure||"—"} PSI</td></tr>
       `}
@@ -850,7 +850,7 @@ function downloadCSV(allTickets, orgName, isMetric, chemicals) {
         (fs.fieldWeather?.windSpeed ?? t.windSpeed) || "",
         (fs.fieldWeather?.windDir   ?? t.windDir)   || "",
         (fs.fieldWeather?.airTemp   ?? t.airTemp)   || "",
-        t.tankSize, t.pressure, t.galPerAcre, isTargetZone(t) ? parseFloat(t.targetZonePct) : "", t.acreLoads, t.fullLoads, t.partialAcres||"0",
+        isMetric ? volToDisplay(t.tankSize, true) : t.tankSize, t.pressure, isMetric ? gpaToDisplay(t.galPerAcre, true) : t.galPerAcre, isTargetZone(t) ? parseFloat(t.targetZonePct) : "", t.acreLoads, t.fullLoads, t.partialAcres||"0",
         t.equipmentType||"", t.licensedApplicant||"", t.nonLicensedApplicant||"",
         c.name||"", c.activeIngredient||"", c.epa||"", c.rei||"",
         c.ratePerAcre||"", c.unit||"",
@@ -4234,6 +4234,7 @@ export default function App() {
             onRefresh={refreshTeamTickets}
             onToggleQueue={(id, val) => toggleTeamView(id, !val)}
             driftHazards={driftHazards}
+            isMetric={isMetric}
             onPrintTicket={(tk) => printTicket(
               tk,
               chemicals,
@@ -4819,7 +4820,7 @@ export default function App() {
                   {[
                     { label:`Tank Size (${tankLabel(isMetric)})`, presets: tankPresets, setPresets: setTankPresets, key:"bl_tankPresets" },
                     { label:"Pressure (PSI)",                    presets: psiPresets,  setPresets: setPsiPresets,  key:"bl_psiPresets"  },
-                    { label:"Gal / Acre",      presets: gpaPresets,  setPresets: setGpaPresets,  key:"bl_gpaPresets"  },
+                    { label: isMetric ? "L / ha" : "Gal / Acre", presets: gpaPresets,  setPresets: setGpaPresets,  key:"bl_gpaPresets"  },
                   ].map(({ label, presets, setPresets, key }) => (
                     <div key={key} style={{ display:"flex", alignItems:"center", gap:6, marginBottom:6 }}>
                       <span style={{ fontSize:11, color: theme.ink2, minWidth:100 }}>{label}</span>
@@ -4847,12 +4848,12 @@ export default function App() {
                     <div style={{ display:"flex", gap:4 }}>
                       {tankPresets.map(size => (
                         <button key={size}
-                          onClick={() => { set("tankSize", String(size)); setManualTank(false); }}
+                          onClick={() => { set("tankSize", String(volToStored(size, isMetric))); setManualTank(false); }}
                           style={{
                             flex:1, padding: isMobile ? "10px 4px" : "9px 4px", border:"1.5px solid",
                             borderRadius:6, cursor:"pointer", fontSize: isMobile ? 14 : 13.5, fontWeight:700, fontFamily:"'Space Grotesk',monospace",
                             transition:"all 0.12s",
-                            ...pillBtn(!manualTank && form.tankSize===String(size)),
+                            ...pillBtn(!manualTank && (isMetric ? String(volToDisplay(form.tankSize, true)) : form.tankSize)===String(size)),
                           }}
                         >{size}</button>
                       ))}
@@ -4867,9 +4868,9 @@ export default function App() {
                       >Other</button>
                     </div>
                     {manualTank && (
-                      <input type="number" value={form.tankSize}
-                        onChange={e => set("tankSize", e.target.value)}
-                        style={inp} placeholder="Enter gallons" min="0" autoFocus/>
+                      <input type="number" {...(isMetric ? { defaultValue: volToDisplay(form.tankSize, true) } : { value: form.tankSize })}
+                        onChange={e => set("tankSize", isMetric ? String(volToStored(e.target.value, true)) : e.target.value)}
+                        style={inp} placeholder={isMetric ? "Enter litres" : "Enter gallons"} min="0" autoFocus/>
                     )}
                   </div>
                 </div>
@@ -4911,12 +4912,12 @@ export default function App() {
                     <div style={{ display:"flex", gap:4 }}>
                       {gpaPresets.map(gpa => (
                         <button key={gpa} type="button"
-                          onClick={() => { set("galPerAcre", String(gpa)); setManualGpa(false); }}
+                          onClick={() => { set("galPerAcre", String(gpaToStored(gpa, isMetric))); setManualGpa(false); }}
                           style={{
                             flex:1, padding: isMobile ? "10px 4px" : "9px 4px", border:"1.5px solid",
                             borderRadius:6, cursor:"pointer", fontSize: isMobile ? 14 : 13.5, fontWeight:700, fontFamily:"'Space Grotesk',monospace",
                             transition:"all 0.12s",
-                            ...pillBtn(!manualGpa && form.galPerAcre===String(gpa)),
+                            ...pillBtn(!manualGpa && (isMetric ? String(gpaToDisplay(form.galPerAcre, true)) : form.galPerAcre)===String(gpa)),
                           }}
                         >{gpa}</button>
                       ))}
@@ -4931,8 +4932,8 @@ export default function App() {
                       >Other</button>
                     </div>
                     {manualGpa && (
-                      <input type="number" value={form.galPerAcre}
-                        onChange={e => set("galPerAcre", e.target.value)}
+                      <input type="number" {...(isMetric ? { defaultValue: gpaToDisplay(form.galPerAcre, true) } : { value: form.galPerAcre })}
+                        onChange={e => set("galPerAcre", isMetric ? String(gpaToStored(e.target.value, true)) : e.target.value)}
                         style={inp} placeholder={isMetric ? "Enter L/ha" : "Enter gal/acre"} min="0" step="0.01" autoFocus/>
                     )}
                   </div>
@@ -5876,7 +5877,7 @@ export default function App() {
                               jug2_5gal: c.jug2_5gal || false,
                             })),
                           });
-                          setManualTank(!tankPresets.map(String).includes(String(t.tankSize)));
+                          setManualTank(!tankPresets.map(String).includes(String(isMetric ? volToDisplay(t.tankSize, true) : t.tankSize)));
                           setEditingId(null);
                           setExpandedTicket(null);
                           setCalcTicketId(null);
@@ -5913,7 +5914,7 @@ export default function App() {
                             }))
                           });
                           setEditingId(t.id);
-                          setManualTank(!tankPresets.map(String).includes(String(t.tankSize)));
+                          setManualTank(!tankPresets.map(String).includes(String(isMetric ? volToDisplay(t.tankSize, true) : t.tankSize)));
                           setAcresOverride("");
                           setShowAcresInput(false);
                           setManualGpa(false);
