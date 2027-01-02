@@ -5,6 +5,14 @@ decided. Agents read this before asking anything; if it's answered here, don't a
 
 ---
 
+## 2027-01-01 — Releases: live on merge
+- Keep deploying main to boomlog.app on every merge (Netlify); no weekly release
+  branch. Each fix ships on its own so a bad merge is easy to spot and revert; tests
+  and the smoke check run before each merge and on main after it. (Bryce)
+- Triage: metric tank/rate bug (#105), drift tolerance (#101) and REI posting
+  window (#103) go first in the queue; #103 takes the no-migration fix and needs
+  Bryce to deploy the edge function. (Exec)
+
 ## 2027-01-01 — Executive covers safety-critical PRs
 - The executive may merge rate/mix, REI/WPS and record-report PRs under the
   stricter checks in `ownership.md`. Migrations, edge-function deploys, security and
