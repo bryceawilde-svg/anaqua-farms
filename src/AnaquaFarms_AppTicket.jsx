@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect, useLayoutEffect, useCallback } from
 import { supabase, SUPABASE_URL } from "./supabaseClient";
 import { fmtAcres, fmtAcresShort, fmtTankVol, fmtGpa, areaLabel, tankLabel, sprayRateLabel, windSpeedLabel, tempLabel, AC_TO_HA, GAL_TO_L, LB_TO_KG, windToStored, windToDisplay, tempToStored, tempToDisplay } from "./utils/units";
 import { csvCell } from "./utils/csv";
+import { localDateYMD } from "./utils/dates";
 import FieldMapPicker from "./FieldMapPicker";
 import FieldFilter from "./FieldFilter";
 import { AttachmentPicker, AttachmentStrip } from "./Attachments";
@@ -891,7 +892,7 @@ function downloadChemLibraryCSV(chemicals, orgName) {
   const url  = URL.createObjectURL(blob);
   const a    = document.createElement("a");
   a.href = url;
-  a.download = `${(orgName || "Farm").replace(/\s+/g,"_")}_Chemical_Library_${new Date().toISOString().slice(0,10)}.csv`;
+  a.download = `${(orgName || "Farm").replace(/\s+/g,"_")}_Chemical_Library_${localDateYMD()}.csv`;
   a.click();
   URL.revokeObjectURL(url);
 }
@@ -1025,7 +1026,7 @@ function downloadTDAReport(allTickets, orgName, chemicals, range) {
   const url  = URL.createObjectURL(blob);
   const a    = document.createElement("a");
   a.href = url;
-  a.download = `${(orgName || "Farm").replace(/\s+/g,"_")}_TDA_Report_${new Date().toISOString().slice(0,10)}.html`;
+  a.download = `${(orgName || "Farm").replace(/\s+/g,"_")}_TDA_Report_${localDateYMD()}.html`;
   a.click();
   URL.revokeObjectURL(url);
 }
@@ -2032,7 +2033,7 @@ export default function App() {
     const equip = lastEquip || (equipment.length === 1 ? equipment[0] : null);
     const lic   = lastLic   || (licensed.length === 1  ? licensed[0]  : null);
     return {
-    date: new Date().toISOString().slice(0,10),
+    date: localDateYMD(),
     // No planned start or weather: the record takes each field's real times and
     // weather from the cab, and a default here would stand in for them on reports.
     timeStart: "",
