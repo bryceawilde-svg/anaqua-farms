@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
-import { boundaryGroups, outlineTooltip } from "./utils/sharedBoundary";
+import { outlineTooltip } from "./utils/sharedBoundary";
+import { mapGroups } from "./utils/fieldPins";
+import { fieldLayer } from "./utils/fieldLayer";
 
 const LIB_STYLE   = { color: "#e000e0", weight: 2,   fillColor: "#e67be6", fillOpacity: 0.35, opacity: 1 };
 const BASE_STYLE  = { color: "#1e6fd9", weight: 2.5, fillColor: "#3d8bff", fillOpacity: 0.45, opacity: 1 };
@@ -120,9 +122,9 @@ export default function ApplicatorMapView({ fields, libraryFields = [], focusFie
   });
 
   // One layer per outline; a shared boundary names every field on it.
-  const addFieldLayer = (map, key, tooltip, style, onClick) => {
-    let gj; try { gj = JSON.parse(key); } catch { return null; }
-    const layer = L.geoJSON(gj, { style });
+  const addFieldLayer = (map, group, tooltip, style, onClick) => {
+    const layer = fieldLayer(group, style);
+    if (!layer) return null;
     layer.bindTooltip(tooltip, { sticky: true, opacity: 0.9 });
     layer.on("click", () => {
       try { map.flyToBounds(layer.getBounds(), { ...fitPad(40), duration: 0.6 }); } catch { /* no-op */ }
@@ -134,7 +136,7 @@ export default function ApplicatorMapView({ fields, libraryFields = [], focusFie
 
   // Keyed on ids so routine ticket saves don't rebuild layers or reset the view
   const fieldKey = fields.map(f => f.id).join(",");
-  const libKey   = libraryFields.filter(f => f.boundary_geojson).map(f => f.id).join(",");
+  const libKey   = mapGroups(libraryFields).flatMap(g => g.fields.map(f => f.id)).join(",");
 
   useEffect(() => {
     const map = mapRef.current;
@@ -144,19 +146,20 @@ export default function ApplicatorMapView({ fields, libraryFields = [], focusFie
     libLayersRef.current = [];
     layersRef.current = {};
 
-    const ticketGroups = boundaryGroups(fields);
+    const ticketGroups = mapGroups(fields);
     const ticketKeys = new Set(ticketGroups.map(g => g.key));
-    const libGroups = boundaryGroups(libraryFields);
+    const libGroups = mapGroups(libraryFields);
     libGroups
       .filter(g => !ticketKeys.has(g.key))
       .forEach(g => {
-        const layer = addFieldLayer(map, g.key, outlineTooltip(g.fields, { acres: false }), LIB_STYLE);
+        const layer = addFieldLayer(map, g, outlineTooltip(g.fields, { acres: false }), LIB_STYLE);
         if (layer) libLayersRef.current.push(layer);
       });
 
     const doneSet = new Set(completedFieldIds);
     const allBounds = [];
-    ticketGroups.forEach(({ key, fields: group }) => {
+    ticketGroups.forEach((entry) => {
+      const { key, fields: group } = entry;
       const ids = group.map(f => f.id);
       // A field sharing this outline but not on the ticket is named, so the
       // operator knows only part of the shape is to be sprayed.
@@ -164,7 +167,7 @@ export default function ApplicatorMapView({ fields, libraryFields = [], focusFie
       const tip = outlineTooltip(group, { acres: false })
         + (others.length ? `<div style="font-size:11px;margin-top:3px;color:#a33">Not on this ticket: ${others.map(f => f.name.replace(/[<>&]/g, "")).join(", ")}</div>` : "");
       const style = ids.includes(focusFieldId) ? FOCUS_STYLE : ids.every(id => doneSet.has(id)) ? DONE_STYLE : BASE_STYLE;
-      const layer = addFieldLayer(map, key, tip, style, () => {
+      const layer = addFieldLayer(map, entry, tip, style, () => {
         const done = new Set(completedFieldIdsRef.current);
         onClickRef.current?.((ids.find(id => !done.has(id)) ?? ids[0]));
       });

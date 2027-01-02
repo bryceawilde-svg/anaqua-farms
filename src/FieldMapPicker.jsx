@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
-import { boundaryGroups, outlineTooltip } from "./utils/sharedBoundary";
+import { outlineTooltip } from "./utils/sharedBoundary";
+import { hasPin, mapGroups } from "./utils/fieldPins";
+import { fieldLayer } from "./utils/fieldLayer";
 
 // High-contrast colors that read clearly on Esri satellite imagery
 const CROP_COLORS = {
@@ -93,16 +95,15 @@ export default function FieldMapPicker({ fields, selectedFields, onAdd, onRemove
     Object.values(layersRef.current).forEach(({ layer }) => layer.remove());
     layersRef.current = {};
 
-    boundaryGroups(fields).forEach(({ key, fields: group }) => {
-        let gj;
-        try { gj = JSON.parse(key); } catch { return; }
-
+    mapGroups(fields).forEach((entry) => {
+        const { key, fields: group } = entry;
         const isPicked = (f) => stateRef.current.selectedFields.some(sf => sf.id === f.id);
         const anySelected = () => group.some(isPicked);
         const currentStyle = () => styleFor(group, stateRef.current.cropFilter, anySelected(), stateRef.current.offSeasonCrops);
         const toggle = (f) => { if (isPicked(f)) stateRef.current.onRemove(f.id); else stateRef.current.onAdd(f); };
 
-        const layer = L.geoJSON(gj, { style: currentStyle() });
+        const layer = fieldLayer(entry, currentStyle());
+        if (!layer) return;
 
         layer.on("click", (e) => {
           L.DomEvent.stopPropagation(e);
@@ -180,7 +181,7 @@ export default function FieldMapPicker({ fields, selectedFields, onAdd, onRemove
     if (filterIds && shown.length) fitVisible(map, shown);
   }, [filterKey, fields]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const noGeoCount = fields.filter(f => !f.boundary_geojson).length;
+  const noGeoCount = fields.filter(f => !f.boundary_geojson && !hasPin(f)).length;
   const legend = cropFilter && isFallow(cropFilter)
     ? [...offSeasonCrops.crops.map(c => [`${c} (off season)`, CROP_COLORS[c] || DEFAULT_COLOR]), [cropFilter, DEFAULT_COLOR], ["In-season fields", OTHER_COLOR]]
     : cropFilter
@@ -205,7 +206,7 @@ export default function FieldMapPicker({ fields, selectedFields, onAdd, onRemove
         </div>
         {noGeoCount > 0 && (
           <span style={{ fontSize: 11, color: "#aaa" }}>
-            {noGeoCount} field{noGeoCount > 1 ? "s" : ""} missing boundary
+            {noGeoCount} field{noGeoCount > 1 ? "s" : ""} not on the map
           </span>
         )}
       </div>
