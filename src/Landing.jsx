@@ -13,7 +13,7 @@ const FEATURES = [
   ["🗺️", "Bring the fields you already have", false,
     "Import shapefiles from FarmMobile, Climate, Granular or an FSA office, or a CSV with any column names. Boundaries and acres come across together."],
   ["🚧", "REI posting at the gate", true,
-    "Print a QR poster for the field gate. Anyone can scan it to see which fields are under a restricted-entry interval right now, with no login."],
+    "The application information WPS requires, posted as soon as each field is done and kept current. Print one QR poster; anyone can scan it, with no login."],
   ["👥", "One farm, the whole crew", true,
     "Invite licensed applicators and operators. Each farm's records are kept separate from every other farm's."],
 ];
@@ -35,6 +35,22 @@ const WIND_POINTS = [
 const WIND_SHOTS = [
   ["/shots/drift.webp", "Set it once per field", "Home Place W already has houses to the north. Here a neighbor's conventional cotton to the south is being added, so N, NE and NW winds are out too."],
   ["/shots/cab-wind.webp", "In the cab", "A south wind is blowing toward the houses, so Home Place W gets a red !. The applicator can start the other fields and tap Save for later on this one."],
+];
+
+// The REI posting: what WPS asks for, and what the posting does about it.
+const REI_POINTS = [
+  ["On the posting as soon as the field is done", "When the applicator taps Stop in the cab, that field goes on the posting. Nobody has to copy it onto a board at the end of the day."],
+  ["What WPS asks for, on one page", "Product, EPA registration number, active ingredient, crop, field and acres, date, start and stop times, the REI and when it ends, and a link to each product's SDS. The nearest medical facility and your state pesticide regulator are listed under it."],
+  ["Red until it's safe to enter", "Each line stays red with a countdown until its REI is over. A line with no finish time logged shows amber, so a missing time never reads as safe."],
+  ["Stays up as long as the rule says", "Lines stay on the posting for 30 days after their REI ends, and the records stay in BoomLog."],
+  ["One QR code for the whole farm", "Print the poster in English and Spanish and hang it where your crew gathers. Anyone can scan it, with no app and no login. The link opens the posting and nothing else in BoomLog."],
+];
+
+// Desktop screenshots of the office side.
+const DESK_SHOTS = [
+  ["/shots/ticket-desk.webp", "Every ticket, one click to open", "Open a ticket to see each field's date, wind and temperature, the tank mix, and buttons to print, copy the mix or edit."],
+  ["/shots/map-desk.webp", "The whole farm on one map", "Field boundaries on satellite. Click a field to see every ticket that included it."],
+  ["/shots/fields-desk.webp", "Your field library", "Acres, crop, drift risks and boundaries for every field, imported from the system you already use."],
 ];
 
 const STEPS = [
@@ -168,6 +184,73 @@ export default function Landing({ theme, isMobile, onStart }) {
               </figure>
             ))}
           </div>
+        </div>
+      </div>
+
+      {/* ── REI posting (WPS) ── */}
+      <div style={{ ...wrap, padding: isMobile ? "44px 18px 8px" : "72px 32px 16px" }}>
+        <h2 style={h2}>Your WPS posting, kept current for you</h2>
+        <p style={{ fontSize: isMobile ? 15.5 : 17, color: theme.ink2, lineHeight: 1.6, marginTop: 12, maxWidth: 780 }}>
+          Under the federal Worker Protection Standard, the application information and the safety data sheet for each
+          product have to be displayed where your workers can see them no later than 24 hours after the application ends,
+          and stay up until at least 30 days after the REI expires. A whiteboard or a printout goes out of date the minute
+          the next field is sprayed. The BoomLog posting updates itself.
+        </p>
+        <BrowserShot src="/shots/rei-desk.webp" width={1400} height={676} theme={theme} style={{ marginTop: 26 }}
+          url="boomlog.app/r/…"
+          alt="The REI field re-entry posting on a computer: one line per product per field, red rows still restricted with time left, amber rows with no finish time logged, cleared rows, SDS links, and the emergency medical facility and state regulator below." />
+        <div style={{ fontSize: 13, color: theme.mut, marginTop: 10 }}>The posting on a computer. Red lines are still under their REI; amber lines have no finish time logged. Click a screenshot to see it full size.</div>
+        <div style={{ display: "flex", flexDirection: isMobile ? "column" : "row", gap: isMobile ? 24 : 36, marginTop: 30, alignItems: "flex-start" }}>
+          <div style={{ flex: "1.3 1 0", display: "grid", gap: 14 }}>
+            {REI_POINTS.map(([title, body]) => (
+              <div key={title} style={{ background: theme.card, border: `1px solid ${theme.line}`, borderRadius: 18, padding: "16px 20px" }}>
+                <div style={{ fontWeight: 800, fontSize: 16.5 }}>{title}</div>
+                <div style={{ fontSize: 14.5, color: theme.ink2, lineHeight: 1.6, marginTop: 5 }}>{body}</div>
+              </div>
+            ))}
+            <div style={{ fontSize: 13, color: theme.mut }}>The REI posting is part of Pro. The posting doesn't replace the warning signs a label may require at field entrances.</div>
+          </div>
+          <div style={isMobile
+            ? { display: "flex", gap: 14, overflowX: "auto", scrollSnapType: "x mandatory", margin: "0 -18px", padding: "0 18px 6px", width: "calc(100% + 36px)", boxSizing: "border-box" }
+            : { flex: "1 1 0", display: "grid", gridTemplateColumns: "1fr 1fr", gap: 20 }}>
+            <figure style={{ margin: 0, flex: isMobile ? "0 0 74%" : undefined, scrollSnapAlign: "start" }}>
+              <PhoneShot src="/shots/rei-phone.webp" theme={theme}
+                alt="The same posting on a phone after scanning the QR code." />
+              <figcaption style={{ marginTop: 12 }}>
+                <div style={{ fontWeight: 800, fontSize: 16 }}>Scanned at the gate</div>
+                <div style={{ fontSize: 14, color: theme.ink2, lineHeight: 1.55, marginTop: 3 }}>The same posting on a worker's phone. Swipe across for the rest of the columns.</div>
+              </figcaption>
+            </figure>
+            <figure style={{ margin: 0, flex: isMobile ? "0 0 74%" : undefined, scrollSnapAlign: "start" }}>
+              <img src="/shots/poster.webp" width="520" height="684" loading="lazy"
+                alt="The printed poster: Which fields are safe to enter? in English and Spanish, with a large QR code."
+                style={{ width: "100%", height: "auto", display: "block", borderRadius: 10, background: "#fff",
+                  border: `1px solid ${theme.line}`, boxShadow: "0 18px 40px -22px rgba(20,40,26,0.45)" }} />
+              <figcaption style={{ marginTop: 12 }}>
+                <div style={{ fontWeight: 800, fontSize: 16 }}>The poster</div>
+                <div style={{ fontSize: 14, color: theme.ink2, lineHeight: 1.55, marginTop: 3 }}>Print it once. The QR code keeps working when you change how many days the posting shows.</div>
+              </figcaption>
+            </figure>
+          </div>
+        </div>
+      </div>
+
+      {/* ── Desktop ── */}
+      <div style={{ ...wrap, padding: isMobile ? "44px 18px 8px" : "72px 32px 16px" }}>
+        <h2 style={h2}>Room to work at the office</h2>
+        <p style={{ fontSize: isMobile ? 15.5 : 17, color: theme.ink2, lineHeight: 1.6, marginTop: 12, maxWidth: 720 }}>
+          The same account runs on a computer with more on screen at once: the ticket list, the farm map and the field library.
+        </p>
+        <div style={{ display: "grid", gridTemplateColumns: isMobile ? "1fr" : "1fr 1fr", gap: isMobile ? 26 : 28, marginTop: 26 }}>
+          {DESK_SHOTS.map(([src, title, body], i) => (
+            <figure key={src} style={{ margin: 0, gridColumn: !isMobile && i === 0 ? "1 / -1" : undefined }}>
+              <BrowserShot src={src} width={1400} height={875} theme={theme} alt={`${title}: ${body}`} />
+              <figcaption style={{ marginTop: 12 }}>
+                <div style={{ fontWeight: 800, fontSize: 16 }}>{title}</div>
+                <div style={{ fontSize: 14, color: theme.ink2, lineHeight: 1.55, marginTop: 3 }}>{body}</div>
+              </figcaption>
+            </figure>
+          ))}
         </div>
       </div>
 
@@ -327,6 +410,22 @@ function PhoneShot({ src, alt, theme, style }) {
     <div style={{ background: "#11160f", borderRadius: 30, padding: 7, boxShadow: "0 24px 50px -22px rgba(0,0,0,0.5)", ...style }}>
       <img src={src} alt={alt} width={600} height={1298} loading="lazy"
         style={{ display: "block", width: "100%", height: "auto", borderRadius: 24, background: theme.canvas }} />
+    </div>
+  );
+}
+
+// A desktop screenshot in a simple browser window.
+function BrowserShot({ src, alt, width, height, theme, url = "boomlog.app", style }) {
+  return (
+    <div style={{ background: "#fff", border: `1px solid ${theme.line}`, borderRadius: 12, overflow: "hidden",
+      boxShadow: "0 24px 50px -26px rgba(20,40,26,0.45)", ...style }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 6, padding: "8px 12px", background: "#eef1ea", borderBottom: `1px solid ${theme.line}` }}>
+        {["#e0675a", "#e5b34a", "#5fb760"].map(c => <span key={c} style={{ width: 10, height: 10, borderRadius: 5, background: c }} />)}
+        <span style={{ marginLeft: 10, fontSize: 11.5, color: "#6b7a70", background: "#fff", borderRadius: 6, padding: "2px 10px" }}>{url}</span>
+      </div>
+      <a href={src} target="_blank" rel="noopener" title="Open full size" style={{ display: "block", cursor: "zoom-in" }}>
+        <img src={src} alt={alt} width={width} height={height} loading="lazy" style={{ display: "block", width: "100%", height: "auto" }} />
+      </a>
     </div>
   );
 }
