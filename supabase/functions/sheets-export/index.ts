@@ -43,6 +43,32 @@ function fmtTime(t: string | null | undefined): string {
   return `${h12}:${String(m).padStart(2, "0")} ${ampm}`;
 }
 
+type FieldWeather = { windSpeed?: string | number; windDir?: string; airTemp?: string | number };
+type ScheduleEntry = {
+  name: string; acres: string | number; timeStart?: string; timeEnd?: string;
+  actualTimeStart?: string; actualTimeEnd?: string; actualDateStart?: string; actualDateEnd?: string;
+  fieldWeather?: FieldWeather | null;
+};
+
+// The date a field was sprayed, or null if it hasn't been. Keep in sync with
+// sprayRecordDate() in src/fieldFilters.js: a cab field once it has a stop time, on
+// its stop date; a ticket that never went to the cab, or is completed, on its date;
+// nothing dated after today (in the farm's zone).
+function sprayRecordDate(
+  t: { team_view?: boolean | null; queue_status?: string | null; date?: string | null },
+  fs: ScheduleEntry | undefined,
+  today: string,
+): string | null {
+  const record = !t.team_view || t.queue_status === "completed";
+  const date = fs?.actualTimeEnd ? (fs.actualDateEnd || t.date) : record ? t.date : null;
+  return date && date <= today ? date : null;
+}
+
+// What the cab recorded for the field wins; the ticket's own value is the fallback
+// (office tickets, and tickets saved before per-field weather).
+const pick = <T,>(field: T | null | undefined, ticket: T | null | undefined) =>
+  field != null && field !== "" ? field : (ticket ?? "");
+
 const fail = (status: number, error: string) =>
   new Response(JSON.stringify({ error }), { status, headers: JSON_HEADERS });
 
@@ -72,11 +98,15 @@ Deno.serve(async (req) => {
 
   const { data: org } = await db
     .from("organizations")
-    .select("plan")
+    .select("plan, timezone")
     .eq("id", orgId)
     .single();
 
   if (org?.plan !== "pro") return fail(403, "Pro plan required");
+
+  const today = new Intl.DateTimeFormat("en-CA", {
+    timeZone: org?.timezone || "UTC", year: "numeric", month: "2-digit", day: "2-digit",
+  }).format(new Date()); // YYYY-MM-DD
 
   // Service role bypasses RLS, so every read below MUST be scoped to this token's
   // org or the export would reach across tenants.
@@ -106,8 +136,7 @@ Deno.serve(async (req) => {
   const rows: (string | number)[][] = [];
 
   for (const t of tickets ?? []) {
-    const schedule: { name: string; acres: string | number; timeStart?: string; timeEnd?: string }[] =
-      t.field_schedule ?? t.selected_fields ?? [];
+    const schedule: ScheduleEntry[] = t.field_schedule ?? t.selected_fields ?? [];
     const allChems: { name?: string; activeIngredient?: string; epa?: string; rei?: string; ratePerAcre?: string | number; unit?: string }[] =
       t.chemicals ?? [];
     const chems = allChems.filter(isReportable);
@@ -118,10 +147,15 @@ Deno.serve(async (req) => {
           ? (() => { try { const p = JSON.parse(t.target_pest); return Array.isArray(p) ? p.join(", ") : t.target_pest; } catch { return t.target_pest; } })()
           : "");
 
-    const fieldList = schedule.length ? schedule : [{ name: "—", acres: t.total_acres ?? "" }];
+    // Only fields that were actually sprayed are applications (queued tickets and
+    // the unfinished fields of a partly done one are not), each on its own date.
+    const fieldList: ScheduleEntry[] = schedule.length ? schedule : [{ name: "—", acres: t.total_acres ?? "" }];
     const chemList  = chems.length    ? chems    : [{ name: "—" }];
 
     for (const fs of fieldList) {
+      const appDate = sprayRecordDate(t, fs, today);
+      if (!appDate) continue;
+      const wx = fs.fieldWeather ?? {};
       for (const c of chemList) {
         const rateNum  = parseFloat(String(c.ratePerAcre ?? ""));
         const acresNum = parseFloat(String(fs.acres ?? ""));
@@ -130,17 +164,17 @@ Deno.serve(async (req) => {
           : "";
 
         rows.push([
-          t.date ?? "",
+          appDate,
           t.ticket_number ?? "",
-          fmtTime(fs.timeStart ?? t.time_start),
-          fmtTime(fs.timeEnd   ?? t.time_end),
+          fmtTime(fs.actualTimeStart || fs.timeStart || t.time_start),
+          fmtTime(fs.actualTimeEnd   || fs.timeEnd   || t.time_end),
           fs.name ?? "",
           acresNum > 0 ? parseFloat(acresNum.toFixed(2)) : (fs.acres ?? ""),
           t.crop ?? "",
           pest,
-          t.wind_speed ?? "",
-          t.wind_dir   ?? "",
-          t.air_temp   ?? "",
+          pick(wx.windSpeed, t.wind_speed),
+          pick(wx.windDir,   t.wind_dir),
+          pick(wx.airTemp,   t.air_temp),
           t.equipment_type ?? "",
           t.licensed_applicant ?? "",
           t.licensed_applicant_license ?? "",
