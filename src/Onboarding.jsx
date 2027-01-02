@@ -229,8 +229,9 @@ export function SetupWizard({
           <>
             <div style={h1}>Where do you farm?</div>
             <div style={sub}>
-              BoomLog uses this to pull wind and temperature onto a ticket, so you're not
-              typing the weather in by hand. A nearby town or a postal code is close enough.
+              When a field is started from the cab, BoomLog records the wind and temperature
+              there, so nobody types the weather in by hand. Fields without a mapped location
+              use this one. A nearby town or a postal code is close enough.
             </div>
             <div style={cardT}>
               <label style={label(theme)} htmlFor="wiz-loc">Town or postal code</label>
