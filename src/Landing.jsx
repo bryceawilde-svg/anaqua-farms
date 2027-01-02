@@ -283,7 +283,7 @@ const PLAN_ROWS = [
   ["Field import from shapefiles and CSV", true, true],
   ["A record for every field, printable", true, true],
   ["Records that meet WPS application-information requirements", true, true],
-  ["Texas TDA report of all your records", true, true],
+  ["Report of all your records, general or Texas TDA format", true, true],
   ["Scouting, field maps, ticket printing", true, true],
   ["Cab app on the applicator's phone, works offline", false, true],
   ["Crew logins", "Just you", "Up to 5"],

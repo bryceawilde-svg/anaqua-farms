@@ -120,7 +120,7 @@ const TOPICS = [
     steps: [
       "Members (Pro): invite by email and pick a role. Owner sets everything up, Member writes tickets, Applicator only sees the cab queue, Viewer only reads.",
       "Re-entry posting (Pro): generate a link, print the QR poster, and hang it at the gate. Anyone who scans it sees which fields are under REI right now — no login.",
-      "Reports (Pro): export your application records as a CSV, or as a TDA-format report for a date range.",
+      "Reports: download your application records in a general format or the Texas TDA format. Date ranges and CSV export are Pro.",
       "Sheets export (Pro): creates a token for the Apps Script in your spreadsheet. Revoke it here and the sheet stops pulling immediately.",
     ],
     notes: [
