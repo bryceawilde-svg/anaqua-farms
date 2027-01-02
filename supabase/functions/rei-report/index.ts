@@ -10,6 +10,7 @@
 // ever being regenerated.
 
 import { createClient } from "npm:@supabase/supabase-js@2";
+import { appliedKind } from "./applied.ts";
 
 const SUPABASE_URL      = Deno.env.get("SUPABASE_URL")!;
 const SERVICE_ROLE_KEY  = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
@@ -173,7 +174,7 @@ Deno.serve(async (req) => {
 
   const { data: tickets, error: dbError } = await db
     .from("tickets")
-    .select("date, field_schedule, selected_fields, chemicals, crop, target_pest, total_acres, time_start, time_end")
+    .select("date, team_view, queue_status, field_schedule, selected_fields, chemicals, crop, target_pest, total_acres, time_start, time_end")
     .eq("org_id", link.org_id)
     .gte("date", fetchSince)
     .order("date", { ascending: false });
@@ -222,6 +223,7 @@ Deno.serve(async (req) => {
     restrictedUntil: string | null;
     reiKnown: boolean;
     estimated: boolean;
+    finishNotLogged: boolean;
   };
 
   const rows: AppRow[] = [];
@@ -237,14 +239,21 @@ Deno.serve(async (req) => {
         ? (() => { try { const p = JSON.parse(t.target_pest); return Array.isArray(p) ? p.join(", ") : t.target_pest; } catch { return t.target_pest; } })()
         : "";
 
-    const fieldList = schedule.length ? schedule : [{ name: "—", acres: t.total_acres }];
+    const fieldList: ScheduleEntry[] = schedule.length ? schedule : [{ name: "—", acres: t.total_acres }];
 
     for (const fs of fieldList) {
+      // Queued and not-yet-started fields were never sprayed: not applications.
+      const kind = appliedKind(t, fs, nowParts);
+      if (kind === "skip") continue;
+      // Started in the cab, never stopped: there is no finish to time the REI from,
+      // and the schedule's estimate could read clear while it is still running. Post
+      // it with no end, which the page shows as "ask the office", never clear.
+      const finishNotLogged = kind === "unfinished";
       // Anchor on the actual finish for this field; fall back to the schedule and
       // flag it, because a missing actual must not read as "no restriction".
       const hasActual = !!(fs.actualTimeEnd || fs.actualDateEnd);
       const dateStr = fs.actualDateEnd || fs.actualDateStart || t.date;
-      const endStr  = fs.actualTimeEnd  || fs.timeEnd  || t.time_end;
+      const endStr  = finishNotLogged ? null : (fs.actualTimeEnd || fs.timeEnd || t.time_end);
       const startStr = fs.actualTimeStart || fs.timeStart || t.time_start;
 
       const date  = parseDate(dateStr);
@@ -288,6 +297,7 @@ Deno.serve(async (req) => {
             : null,
           reiKnown: mins !== null,
           estimated: !hasActual,
+          finishNotLogged,
         });
       }
     }
@@ -300,7 +310,7 @@ Deno.serve(async (req) => {
   const nowMs = Date.now();
   const displayed = rows.filter(r => {
     if (r.date >= since) return true;
-    if (!r.reiKnown) return true;
+    if (!r.reiKnown || r.finishNotLogged) return true;
     if (!r.restrictedUntil) return false;
     return new Date(r.restrictedUntil).getTime() + DISPLAY_DAYS_AFTER_REI * 86400000 > nowMs;
   });
@@ -313,7 +323,7 @@ Deno.serve(async (req) => {
     if (r.restrictedUntil && (!cur.restrictedUntil || r.restrictedUntil > cur.restrictedUntil)) {
       cur.restrictedUntil = r.restrictedUntil;
     }
-    if (!r.reiKnown) cur.unknown = true;
+    if (!r.reiKnown || r.finishNotLogged) cur.unknown = true;
     if (r.date > cur.lastApplied) cur.lastApplied = r.date;
     byField.set(r.field, cur);
   }

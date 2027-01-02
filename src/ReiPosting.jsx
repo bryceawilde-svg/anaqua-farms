@@ -269,7 +269,7 @@ function ReiTable({ lines, now, tz }) {
       case "rei":     return l.reiKnown ? l.rei : (l.rei || "not recorded");
       case "reentry":
         if (!l.reiKnown) return "Check label";
-        if (l.status === "untimed") return "No finish time logged";
+        if (l.status === "untimed") return l.finishNotLogged ? "Started — stop not logged" : "No finish time logged";
         return l.restrictedUntil
           ? <>{fmtWhen(l.restrictedUntil, tz)}{l.estimated && <div style={{ fontSize: 10.5, fontWeight: 700, color: C.amber }}>scheduled time — finish not logged</div>}</>
           : "--";
