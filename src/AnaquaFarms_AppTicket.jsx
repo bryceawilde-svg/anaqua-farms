@@ -30,6 +30,7 @@ import CostButton from "./CostEstimate";
 import { QRCodeSVG } from "qrcode.react";
 import { buildTheme, ACCENTS, DEFAULT_THEME } from "./utils/theme";
 import { trialDaysLeft, aiErrorMessage } from "./utils/plan";
+import { prepareTicketWrite, newClientKey } from "./utils/ticketSave";
 import Landing from "./Landing";
 
 // ── Constants ──────────────────────────────────────────────────────────────────
@@ -3042,7 +3043,7 @@ export default function App() {
       chemicals: chemDetails, acreLoads, fullLoads: mainCalc.fullLoads,
       partialLoads: mainCalc.partialLoads,
       partialAcres: mainCalc.partialAcres > 0.01 ? mainCalc.partialAcres.toFixed(1) : null,
-      id: editingId || Date.now(),
+      id: editingId || null, // a new ticket's id comes back from the database (#24)
       timeStart: form.timeStart, timeEnd: computedEnd || form.timeEnd,
       fieldSchedule,
       queue_status: queueStatus,
@@ -3055,7 +3056,6 @@ export default function App() {
       nonLicensedApplicant: form.nonLicensedApplicant,
     };
     const dbRow = (t) => ({
-      id:                         t.id,
       date:                       t.date,
       time_start:                 t.timeStart,
       time_end:                   t.timeEnd,
@@ -3093,20 +3093,21 @@ export default function App() {
 
     // The phone sometimes never hears back even though the save went through, which left
     // the button stuck on "Saving…". Give each attempt a time limit, then retry with an
-    // upsert on the ticket id: it is safe to repeat and also confirms whether the first one landed.
+    // upsert: on the id for an edit, on this save's client_key for a new ticket (#24). It is
+    // safe to repeat and also confirms whether the first one landed.
     const withTimeout = (promise, ms) => Promise.race([
       promise,
       new Promise(resolve => setTimeout(() => resolve({ timedOut: true }), ms)),
     ]);
     const isEdit = !!editingId;
     const existingNum = isEdit ? (tickets.find(x => x.id === editingId)?.ticketNumber || 0) : null;
-    const row = {
+    const { row, conflictKey } = prepareTicketWrite({
       ...dbRow(newTicket),
       ...(isEdit ? { ticket_number: existingNum } : {}),
       user_id: session.user.id, org_id: currentOrg?.id,
-    };
+    }, { editingId, clientKey: isEdit ? null : newClientKey() });
 
-    let assignedTicketNumber;
+    let assignedTicketNumber, assignedId = editingId;
     try {
       let res = await withTimeout(
         isEdit
@@ -3116,7 +3117,7 @@ export default function App() {
       );
       if (res.timedOut) {
         res = await withTimeout(
-          supabase.from("tickets").upsert(row, { onConflict: "id" }).select("id, ticket_number").single(),
+          supabase.from("tickets").upsert(row, { onConflict: conflictKey }).select("id, ticket_number").single(),
           15000
         );
       }
@@ -3126,6 +3127,8 @@ export default function App() {
       }
       if (res.error) { showToast("Failed to save ticket: " + res.error.message); return null; }
       assignedTicketNumber = isEdit ? existingNum : res.data?.ticket_number;
+      if (!isEdit) assignedId = res.data?.id;
+      if (assignedId == null) { showToast("The ticket saved, but the server didn't send back its id. Open the Saved tab to see it."); return null; }
     } catch (e) {
       showToast("Failed to save ticket: " + (e?.message || "unknown error"));
       return null;
@@ -3133,7 +3136,7 @@ export default function App() {
       setIsSaving(false);
     }
 
-    const finalTicket = { ...newTicket, ticketNumber: assignedTicketNumber };
+    const finalTicket = { ...newTicket, id: assignedId, ticketNumber: assignedTicketNumber };
     // Realtime may also deliver this row; the subscription guard prevents duplicates
     setTickets(prev => isEdit
       ? prev.map(x => x.id === editingId ? finalTicket : x)
